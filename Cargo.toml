@@ -12,10 +12,13 @@ base64 = "0.22"
 arrow-schema = "56"
 btleplug = "0.11"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 fs2 = "0.4"
 futures = "0.3"
 hex = "0.4"
+# USB-HID transport for the Concept2 PM5 (CSAFE). Bundles the hidapi C library (IOKit on macOS,
+# hidraw + libudev on Linux).
+hidapi = "2"
 hmac = "0.12"
 libc = "0.2"
 parquet = { version = "56", features = ["zstd"] }
@@ -26,7 +29,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time", "test-util"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time", "test-util"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["limit", "trace"] }
 uuid = { version = "1", features = ["serde", "v4"] }

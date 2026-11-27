@@ -1,3 +1,5 @@
+use crate::bp5s::derive::{BpReadingRow, BpWaveRow};
+use crate::pm5::derive::{Pm5ForceRow, Pm5StatusRow, Pm5StrokeRow};
 use serde::{Deserialize, Serialize};
 
 pub const RECORD_SCHEMA_VERSION: u16 = 1;
@@ -14,6 +16,12 @@ pub enum RecordStream {
     Events,
     PmdTiming,
     RawGatt,
+    Pm5Force,
+    Pm5Stroke,
+    Pm5Status,
+    RawUsb,
+    BpReading,
+    BpWave,
 }
 
 impl RecordStream {
@@ -28,6 +36,12 @@ impl RecordStream {
             Self::Events => "events",
             Self::PmdTiming => "pmd_timing",
             Self::RawGatt => "raw_gatt",
+            Self::Pm5Force => "pm5_force",
+            Self::Pm5Stroke => "pm5_stroke",
+            Self::Pm5Status => "pm5_status",
+            Self::RawUsb => "raw_usb",
+            Self::BpReading => "bp_reading",
+            Self::BpWave => "bp_wave",
         }
     }
 }
@@ -146,6 +160,28 @@ pub struct RawGattRecord {
     pub detail: String,
 }
 
+/// One raw USB-HID exchange (Concept2 PM5 CSAFE), as kept in the WAL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawUsbRecord {
+    pub meta: RecordMeta,
+    pub tick_seq: u64,
+    pub command: String,
+    pub report_id: u8,
+    pub request_monotonic_ns: u64,
+    pub request: Vec<u8>,
+    pub response_status: String,
+    pub response: Vec<u8>,
+    pub response_read_len: u32,
+    pub suppressed_identical_before: u64,
+}
+
+/// A derived row with the metadata of the WAL record that completed it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Derived<T> {
+    pub meta: RecordMeta,
+    pub row: T,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "stream", content = "record", rename_all = "snake_case")]
 pub enum SensorRecord {
@@ -158,6 +194,12 @@ pub enum SensorRecord {
     Event(CollectorEvent),
     PmdTiming(PmdTimingRecord),
     RawGatt(RawGattRecord),
+    Pm5Force(Derived<Pm5ForceRow>),
+    Pm5Stroke(Derived<Pm5StrokeRow>),
+    Pm5Status(Derived<Pm5StatusRow>),
+    RawUsb(RawUsbRecord),
+    BpReading(Derived<BpReadingRow>),
+    BpWave(Derived<BpWaveRow>),
 }
 
 impl SensorRecord {
@@ -172,6 +214,12 @@ impl SensorRecord {
             Self::Event(_) => RecordStream::Events,
             Self::PmdTiming(_) => RecordStream::PmdTiming,
             Self::RawGatt(_) => RecordStream::RawGatt,
+            Self::Pm5Force(_) => RecordStream::Pm5Force,
+            Self::Pm5Stroke(_) => RecordStream::Pm5Stroke,
+            Self::Pm5Status(_) => RecordStream::Pm5Status,
+            Self::RawUsb(_) => RecordStream::RawUsb,
+            Self::BpReading(_) => RecordStream::BpReading,
+            Self::BpWave(_) => RecordStream::BpWave,
         }
     }
 
@@ -212,6 +260,12 @@ impl SensorRecord {
             Self::Event(record) => &record.meta,
             Self::PmdTiming(record) => &record.meta,
             Self::RawGatt(record) => &record.meta,
+            Self::Pm5Force(record) => &record.meta,
+            Self::Pm5Stroke(record) => &record.meta,
+            Self::Pm5Status(record) => &record.meta,
+            Self::RawUsb(record) => &record.meta,
+            Self::BpReading(record) => &record.meta,
+            Self::BpWave(record) => &record.meta,
         }
     }
 }

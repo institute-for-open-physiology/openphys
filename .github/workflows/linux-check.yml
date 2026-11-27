@@ -12,7 +12,7 @@ jobs:
         with:
           submodules: recursive
       - name: Install build and check dependencies
-        run: sudo apt-get update && sudo apt-get install --yes libdbus-1-dev pkg-config ripgrep
+        run: sudo apt-get update && sudo apt-get install --yes libdbus-1-dev libudev-dev pkg-config ripgrep
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:

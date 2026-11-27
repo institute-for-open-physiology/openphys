@@ -200,8 +200,9 @@ stop_matching_processes() {
   done
 }
 
-COLLECTOR_PATTERN='training_sensors[[:space:]]+collect|cargo[[:space:]]+run.*--[[:space:]]+collect'
-LIVE_PATTERN='training_sensors[[:space:]]+live|cargo[[:space:]]+run.*--[[:space:]]+live'
+# `([[:space:]]|$)` keeps `collect-pm5` / `live-pm5` (not part of this H10 stack) out of the match.
+COLLECTOR_PATTERN='training_sensors[[:space:]]+collect([[:space:]]|$)|cargo[[:space:]]+run.*--[[:space:]]+collect([[:space:]]|$)'
+LIVE_PATTERN='training_sensors[[:space:]]+live([[:space:]]|$)|cargo[[:space:]]+run.*--[[:space:]]+live([[:space:]]|$)'
 ARCHIVE_PATTERN='training_sensors[[:space:]]+archive|cargo[[:space:]]+run.*--[[:space:]]+archive'
 ARCHIVER_LOOP_PATTERN='start_services[.]sh|training_sensors_archiver_loop'
 

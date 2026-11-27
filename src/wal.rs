@@ -233,6 +233,22 @@ fn validate_body_payload_lengths(body: &WalBody) -> Result<()> {
             body.payload_len,
             "gatt_write_request.payload",
         ),
+        WalBody::UsbHidTransaction(body) => {
+            validate_base64_len(
+                &body.request_b64,
+                body.request_len,
+                "usb_hid_transaction.request",
+            )?;
+            validate_base64_len(
+                &body.response_b64,
+                body.response_len,
+                "usb_hid_transaction.response",
+            )?;
+            if body.response_len > body.response_read_len {
+                bail!("usb_hid_transaction.response_len exceeds response_read_len");
+            }
+            Ok(())
+        }
         WalBody::CloudIngestBatchV1(body) => {
             if body.records.is_empty() {
                 bail!("cloud ingest batch envelope must contain records");
@@ -306,6 +322,7 @@ pub enum WalRecordKind {
     LocationFix,
     GnssStatus,
     PressureSample,
+    UsbHidTransaction,
     CloudIngestBatchV1,
 }
 
@@ -347,6 +364,7 @@ impl WalRecordKind {
             Self::LocationFix => "location_fix",
             Self::GnssStatus => "gnss_status",
             Self::PressureSample => "pressure_sample",
+            Self::UsbHidTransaction => "usb_hid_transaction",
             Self::CloudIngestBatchV1 => "cloud_ingest_batch_v1",
         }
     }
@@ -568,6 +586,7 @@ pub enum WalBody {
     LocationFix(LocationFixBody),
     GnssStatus(GnssStatusBody),
     PressureSample(PressureSampleBody),
+    UsbHidTransaction(UsbHidTransactionBody),
     CloudIngestBatchV1(CloudIngestBatchV1Body),
 }
 
@@ -609,6 +628,7 @@ impl WalBody {
             Self::LocationFix(_) => WalRecordKind::LocationFix,
             Self::GnssStatus(_) => WalRecordKind::GnssStatus,
             Self::PressureSample(_) => WalRecordKind::PressureSample,
+            Self::UsbHidTransaction(_) => WalRecordKind::UsbHidTransaction,
             Self::CloudIngestBatchV1(_) => WalRecordKind::CloudIngestBatchV1,
         }
     }
@@ -666,6 +686,7 @@ impl WalBody {
             WalRecordKind::LocationFix => body!(LocationFix, LocationFixBody),
             WalRecordKind::GnssStatus => body!(GnssStatus, GnssStatusBody),
             WalRecordKind::PressureSample => body!(PressureSample, PressureSampleBody),
+            WalRecordKind::UsbHidTransaction => body!(UsbHidTransaction, UsbHidTransactionBody),
             WalRecordKind::CloudIngestBatchV1 => {
                 body!(CloudIngestBatchV1, CloudIngestBatchV1Body)
             }
@@ -714,6 +735,7 @@ impl Serialize for WalBody {
             Self::LocationFix(body) => body.serialize(serializer),
             Self::GnssStatus(body) => body.serialize(serializer),
             Self::PressureSample(body) => body.serialize(serializer),
+            Self::UsbHidTransaction(body) => body.serialize(serializer),
             Self::CloudIngestBatchV1(body) => body.serialize(serializer),
         }
     }
@@ -1133,6 +1155,34 @@ pub struct PressureSampleBody {
     pub sensor_accuracy: i32,
     pub sensor_timestamp_ns: i64,
     pub sampling_mode: String,
+}
+
+/// One host-initiated USB-HID request/response exchange (Concept2 PM5 CSAFE; `docs/concept2_pm5.md`).
+///
+/// `request_*` is the HID output report the host wrote and `response_*` the HID input report it read,
+/// each kept up to and including the CSAFE stop flag (`0xF2`); the zero padding that fills the rest of
+/// the fixed-size report is dropped and `response_read_len` keeps the byte count the OS returned. When
+/// no stop flag is present the whole buffer is kept. The record's `collector_*` timestamps are taken
+/// when the response read returned; `request_monotonic_ns` is taken just before the write.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsbHidTransactionBody {
+    pub operation_id: Uuid,
+    /// Collector poll-loop tick. Scalar reads made in the same tick share it.
+    pub tick_seq: u64,
+    /// Stable command name, for example `forceplot`, `strokestats` or `power`.
+    pub command: String,
+    pub report_id: u8,
+    pub request_monotonic_ns: u64,
+    pub request_b64: String,
+    pub request_len: u32,
+    /// `ok`, `timeout` (no input report before the read timeout) or `frame_error`.
+    pub response_status: String,
+    pub response_b64: String,
+    pub response_len: u32,
+    pub response_read_len: u32,
+    /// Identical idle responses to the same command that were not written since the previous record
+    /// for that command (empty force-plot polls while nobody is rowing).
+    pub suppressed_identical_before: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

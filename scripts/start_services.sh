@@ -339,8 +339,9 @@ archive_loop() {
   done
 }
 
-COLLECTOR_PATTERN='training_sensors[[:space:]]+collect|cargo[[:space:]]+run.*--[[:space:]]+collect'
-LIVE_PATTERN='training_sensors[[:space:]]+live|cargo[[:space:]]+run.*--[[:space:]]+live'
+# `([[:space:]]|$)` keeps `collect-pm5` / `live-pm5` (not part of this H10 stack) out of the match.
+COLLECTOR_PATTERN='training_sensors[[:space:]]+collect([[:space:]]|$)|cargo[[:space:]]+run.*--[[:space:]]+collect([[:space:]]|$)'
+LIVE_PATTERN='training_sensors[[:space:]]+live([[:space:]]|$)|cargo[[:space:]]+run.*--[[:space:]]+live([[:space:]]|$)'
 
 if [[ "$BUILD" == "1" ]]; then
   echo "Building $BIN..."

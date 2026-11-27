@@ -1,0 +1,1206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPhys studio</title>
+<style>
+:root { color-scheme: dark; --bg: #0f1012; --panel: #181a1d; --line: #2a2d31; --fg: #e9eaec; --dim: #8f949a; --accent: #4fb3ff; --ok: #59d18b; --warn: #f2c14e; --bad: #ff6b6b; --trace: #7fe0a0; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); font-size: 14px; }
+header { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 14px; }
+.bar h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+.chip { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; min-width: 170px; }
+.chip .name { font-weight: 600; }
+.chip .detail { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dim); flex: none; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.markers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 0 14px 8px; }
+.markers .label { color: var(--dim); font-size: 12px; margin-right: 4px; }
+button { background: #24282d; color: var(--fg); border: 1px solid #3a3f45; border-radius: 5px; padding: 5px 10px; font: inherit; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: #17456b; border-color: #2b6ea3; }
+button.danger { background: #5a1f22; border-color: #8a3337; }
+input, select { background: #0b0c0d; color: var(--fg); border: 1px solid #3a3f45; border-radius: 5px; padding: 5px 7px; font: inherit; }
+#markerStatus { color: var(--dim); font-size: 12px; }
+.phase { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 6px; }
+button.current { border-color: var(--ok); color: var(--ok); }
+.st-pass { color: var(--ok); } .st-warn { color: var(--warn); } .st-fail { color: var(--bad); } .st-running, .st-pending, .st-skip { color: var(--dim); }
+nav { display: flex; gap: 2px; padding: 0 14px; }
+nav button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 7px 14px; color: var(--dim); }
+nav button.active { color: var(--fg); border-bottom-color: var(--accent); }
+main > section { display: none; }
+main > section.active { display: block; }
+iframe { width: 100%; height: calc(100vh - 150px); border: 0; display: block; background: #111; }
+.procbar { padding: 6px 12px; }
+iframe.withbar { height: calc(100vh - 196px); }
+.pad { padding: 12px 14px; display: grid; gap: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
+.tile .k { font-size: 11px; color: var(--dim); }
+.tile .v { font-size: 20px; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .v.big { font-size: 30px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.panel h2 { font-size: 12px; color: var(--dim); font-weight: 500; margin: 0 0 6px; }
+canvas { width: 100%; display: block; }
+#ecg { height: 640px; }
+#bpPressure, #bpPulse { height: 220px; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--dim); font-weight: 500; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
+.scroll { max-height: 300px; overflow: auto; }
+.warn { color: var(--warn); } .bad { color: var(--bad); } .ok { color: var(--ok); } .dim { color: var(--dim); }
+pre { margin: 0; white-space: pre-wrap; }
+.note { color: var(--dim); font-size: 12px; }
+.ovgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 1100px) { .ovgrid { grid-template-columns: 1fr; } }
+.dev { display: grid; gap: 6px; align-content: start; }
+.devhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.devhead .title { font-weight: 600; font-size: 14px; margin-right: 6px; }
+.devhead .spacer { flex: 1; }
+.mini { display: flex; gap: 14px; flex-wrap: wrap; }
+.mini div { font-variant-numeric: tabular-nums; }
+.mini .k { font-size: 11px; color: var(--dim); }
+.mini .v { font-size: 22px; }
+.mini .v.huge { font-weight: 600; }
+.badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.badge { border: 1px solid var(--line); border-radius: 12px; padding: 2px 10px; font-size: 12px; }
+.badge.st-pass { border-color: var(--ok); } .badge.st-warn { border-color: var(--warn); } .badge.st-fail { border-color: var(--bad); }
+#vPpg { height: 360px; } #vAcc, #vGyro { height: 220px; }
+.battery { display: flex; gap: 18px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.battery span b { font-size: 15px; }
+#ovH10, #ovVerity, #ovPm5 { height: calc((100vh - 400px) / 2); min-height: 150px; }
+#ovSeca { height: calc((100vh - 400px) / 2); min-height: 170px; }
+#ovBpP, #ovBpU { height: calc((100vh - 400px) / 2); min-height: 120px; }
+.mini .v { font-size: 20px; } .mini .v.huge { font-size: 28px; }
+.ovgrid .panel { padding: 6px 10px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 1000px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>OpenPhys studio</h1>
+    <div class="chip" data-tab="h10"><span class="dot" id="dot-h10"></span><div><div class="name">Polar H10</div><div class="detail" id="chip-h10">–</div></div></div>
+    <div class="chip" data-tab="verity"><span class="dot" id="dot-verity"></span><div><div class="name">Polar Verity</div><div class="detail" id="chip-verity">–</div></div></div>
+    <div class="chip" data-tab="pm5"><span class="dot" id="dot-pm5"></span><div><div class="name">Concept2 PM5</div><div class="detail" id="chip-pm5">–</div></div></div>
+    <div class="chip" data-tab="seca"><span class="dot" id="dot-seca"></span><div><div class="name">seca CT331</div><div class="detail" id="chip-seca">–</div></div></div>
+    <div class="chip" data-tab="bp5s"><span class="dot" id="dot-bp5s"></span><div><div class="name">iHealth BP5S</div><div class="detail" id="chip-bp5s">–</div></div></div>
+    <span class="dim" id="clock"></span>
+    <span class="spacer" style="flex: 1"></span>
+    <label class="dim" title="Also start the BP5S loop: one measurement every 30 s"><input type="checkbox" id="allBp" checked> BP every 30 s</label>
+    <button id="alarmTest" title="Play the 3 s phase alarm now (also unlocks audio in this page)">Test alarm</button>
+    <button class="primary" id="allStart" style="font-weight: 600">Start all devices</button>
+    <button class="danger" id="allStop" style="font-weight: 600">Stop all devices</button>
+  </div>
+  <div id="allStatus" class="dim" style="padding: 0 14px 6px; font-size: 12px; display: none"></div>
+  <div class="markers">
+    <span class="label">Phase</span>
+    <button data-marker="verity_fiducial_1" data-phase="First Verity fiducial" title="Write the marker, then tap the H10 and Verity together 5 times">First Verity fiducial</button>
+    <button data-marker="supine_rest_start" data-phase="Supine rest" data-alarm-min="10">Supine rest</button>
+    <button data-marker="seated_rest_start" data-phase="Seated rest" data-alarm-min="5">Seated rest</button>
+    <button data-marker="rowing_start" data-phase="Rowing">Rowing start</button>
+    <button data-marker="rowing_end" data-phase="Recovery" data-alarm-min="20">Rowing end/recovery</button>
+    <button data-marker="verity_fiducial_2" data-phase="Second Verity fiducial" title="Write the marker, then tap the H10 and Verity together 5 times">Second Verity fiducial</button>
+    <input id="markerText" placeholder="custom marker" size="16">
+    <button id="markerCustom">Mark</button>
+    <span id="phase" class="phase"></span>
+    <span id="markerStatus"></span>
+  </div>
+  <div id="conflicts" class="bad" style="display:none; padding: 0 14px 8px; font-size: 12px"></div>
+  <nav>
+    <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="session">Session &amp; test</button>
+    <button data-tab="h10">H10</button>
+    <button data-tab="verity">Verity</button>
+    <button data-tab="pm5">PM5</button>
+    <button data-tab="seca">seca</button>
+    <button data-tab="bp5s">BP5S</button>
+    <button data-tab="procs">Processes</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-overview" class="active"><div class="pad">
+    <div class="panel">
+      <div class="row" style="justify-content: space-between">
+        <div class="row"><b>Test run</b><div class="badges" id="ovBadges"><span class="dim">not run yet</span></div></div>
+        <div class="row"><span class="note" id="ovTestSummary"></span><button class="primary" id="ovTestRun">Run test</button><button class="danger" id="ovTestStop" style="display: none">Stop test</button></div>
+      </div>
+      <div class="row battery" style="margin-top: 6px"><b>Battery</b>
+        <span>Polar H10 <b id="batH10">–</b></span>
+        <span>Polar Verity <b id="batVerity">–</b></span>
+        <span>seca CT331 <b id="batSeca">–</b></span>
+        <span>iHealth BP5S <b id="batBp5s">–</b></span>
+        <span class="dim">Concept2 PM5: not reported over USB</span>
+      </div>
+    </div>
+    <div class="ovgrid">
+      <div class="panel dev">
+        <div class="devhead"><span class="dot" id="ovDot-h10"></span><span class="title">Polar H10 · ECG</span><span class="spacer"></span><span class="dim" id="ovH10State"></span>
+          <button class="primary" data-proc="h10" data-act="start">Start</button><button class="danger" data-proc="h10" data-act="stop">Stop</button></div>
+        <div class="mini">
+          <div><div class="k">Heart rate</div><div class="v huge" id="ovHr">–</div></div>
+          <div><div class="k">ECG packets/s</div><div class="v" id="ovEcgRate">–</div></div>
+          <div><div class="k">Accelerometer packets/s</div><div class="v" id="ovAccRate">–</div></div>
+        </div>
+        <canvas id="ovH10"></canvas>
+      </div>
+      <div class="panel dev">
+        <div class="devhead"><span class="dot" id="ovDot-verity"></span><span class="title">Polar Verity Sense · PPG</span><span class="spacer"></span><span class="dim" id="ovVerityState"></span>
+          <button class="primary" data-proc="verity" data-act="start">Start</button><button class="danger" data-proc="verity" data-act="stop">Stop</button></div>
+        <div class="mini">
+          <div><div class="k">Heart rate</div><div class="v huge" id="ovVerityHr">–</div></div>
+          <div><div class="k">PPG packets/s</div><div class="v" id="ovPpgRate">–</div></div>
+          <div><div class="k">Accelerometer packets/s</div><div class="v" id="ovVerityAccRate">–</div></div>
+          <div><div class="k">Gyro packets/s</div><div class="v" id="ovVerityGyroRate">–</div></div>
+          <div><div class="k">PPI packets/s</div><div class="v" id="ovVerityPpiRate">–</div></div>
+        </div>
+        <canvas id="ovVerity"></canvas>
+      </div>
+      <div class="panel dev">
+        <div class="devhead"><span class="dot" id="ovDot-pm5"></span><span class="title">Concept2 PM5 · force curve</span><span class="spacer"></span><span class="dim" id="ovPm5State"></span>
+          <button class="primary" data-proc="pm5" data-act="start">Start</button><button class="danger" data-proc="pm5" data-act="stop">Stop</button></div>
+        <div class="mini">
+          <div><div class="k">Power</div><div class="v huge" id="ovPower">–</div></div>
+          <div><div class="k">Pace /500 m</div><div class="v" id="ovPace">–</div></div>
+          <div><div class="k">Rate</div><div class="v" id="ovSpm">–</div></div>
+          <div><div class="k">Distance</div><div class="v" id="ovDist">–</div></div>
+          <div><div class="k">Time</div><div class="v" id="ovTime">–</div></div>
+          <div><div class="k">Strokes</div><div class="v" id="ovStrokes">–</div></div>
+          <div><div class="k">Drag</div><div class="v" id="ovDrag">–</div></div>
+        </div>
+        <canvas id="ovPm5"></canvas>
+      </div>
+      <div class="panel dev">
+        <div class="devhead"><span class="dot" id="ovDot-seca"></span><span class="title">seca CT331 · leads II, V1, V5</span><span class="spacer"></span>
+          <button class="primary" id="ovSecaStart">Start capture</button><button class="danger" id="ovSecaStop">Stop</button></div>
+        <div class="mini">
+          <div><div class="k">Rate</div><div class="v" id="ovSecaRate">–</div></div>
+          <div><div class="k">Delivered</div><div class="v" id="ovSecaDelivered">–</div></div>
+          <div><div class="k">Missing blocks</div><div class="v" id="ovSecaMissing">–</div></div>
+          <div><div class="k">Bad frames</div><div class="v" id="ovSecaBad">–</div></div>
+          <div><div class="k">Battery</div><div class="v" id="ovSecaBattery">–</div></div>
+        </div>
+        <canvas id="ovSeca"></canvas>
+      </div>
+      <div class="panel dev">
+        <div class="devhead"><span class="dot" id="ovDot-bp5s"></span><span class="title">iHealth BP5S · cuff</span><span class="spacer"></span>
+          <button class="primary" id="ovBpMeasure">Measure</button><button id="ovBpLoop">Loop every 30 s</button><button class="danger" id="ovBpStop">Stop / deflate</button></div>
+        <div class="mini">
+          <div><div class="k">Last reading (mmHg)</div><div class="v huge" id="ovBpReading">–</div></div>
+          <div><div class="k">Pulse</div><div class="v" id="ovBpPulse">–</div></div>
+          <div><div class="k">Cuff now</div><div class="v" id="ovBpCuff">–</div></div>
+          <div><div class="k">State</div><div class="v" id="ovBpState" style="font-size: 15px">–</div></div>
+        </div>
+        <div class="grid2" style="gap: 8px"><canvas id="ovBpP"></canvas><canvas id="ovBpU"></canvas></div>
+      </div>
+    </div>
+  </div></section>
+  <section id="tab-session"><div class="pad">
+    <div class="panel">
+      <div class="row" style="justify-content: space-between">
+        <h2>Test run: checks every device end to end (about 2 minutes)</h2>
+        <div class="row"><button class="primary" id="testRun">Run test</button><button class="danger" id="testStop" style="display: none">Stop test</button></div>
+      </div>
+      <div class="note">Put on the H10 (wet electrodes), plug in and wake the PM5, connect the seca by USB and wake the cuff first. The test starts the H10 and PM5 collectors if they are stopped, records 10 s from the seca with the connection and rate chosen on the seca tab, and takes one blood-pressure measurement (the cuff inflates once: sit still, arm relaxed at heart level).</div>
+      <table><thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead><tbody id="testRows"></tbody></table>
+      <div class="note" id="testSummary"></div>
+    </div>
+    <div class="panel"><h2>Markers this session (newest first)</h2><div class="scroll"><table><thead><tr><th>Time</th><th>Marker</th><th>Note</th></tr></thead><tbody id="markerRows"></tbody></table></div></div>
+  </div></section>
+  <section id="tab-h10"><div class="devhead procbar"><span class="title">Polar H10 collector</span><span class="spacer"></span><button class="primary" data-proc="h10" data-act="start">Start collector</button><button class="danger" data-proc="h10" data-act="stop">Stop collector</button></div><iframe id="frame-h10" class="withbar" title="H10 dashboard"></iframe></section>
+  <section id="tab-verity"><div class="pad">
+    <div class="panel">
+      <div class="devhead"><span class="dot" id="vDot"></span><span class="title">Polar Verity Sense</span><span class="dim" id="vState"></span><span class="spacer"></span>
+        <button id="vStart">Start collector</button><button class="danger" id="vStop">Stop collector</button>
+        <button id="vOfflineDl" title="Download the recordings stored on the sensor itself (offline recording) into data/verity_offline. Stop the collector first.">Download sensor recordings</button></div>
+      <div class="dim" id="vOffline" style="margin: 4px 0 8px">Sensor recording: PPI and HR are recorded on the Verity itself (backup mode), so they survive Bluetooth dropouts. Stopping the collector ends that recording; then download it.</div>
+      <div class="mini">
+        <div><div class="k">Heart rate</div><div class="v huge" id="vHr">–</div></div>
+        <div><div class="k">Battery</div><div class="v" id="vBattery">–</div></div>
+        <div><div class="k">Clock set (PS-FTP)</div><div class="v" id="vClock" style="font-size: 15px">–</div></div>
+        <div><div class="k">PPG packets/s</div><div class="v" id="vPpgRate">–</div></div>
+        <div><div class="k">ACC packets/s</div><div class="v" id="vAccRate">–</div></div>
+        <div><div class="k">Gyro packets/s</div><div class="v" id="vGyroRate">–</div></div>
+        <div><div class="k">PPI packets/s</div><div class="v" id="vPpiRate">–</div></div>
+        <div><div class="k">Last packet</div><div class="v" id="vAge">–</div></div>
+      </div>
+    </div>
+    <div class="panel"><h2>PPG, raw counts, 55 Hz, 10 s sweep, each channel autoscaled (inverted: systole up)</h2><canvas id="vPpg"></canvas></div>
+    <div class="grid2">
+      <div class="panel"><h2>Accelerometer, raw, 52 Hz, 10 s (tap fiducial)</h2><canvas id="vAcc"></canvas></div>
+      <div class="panel"><h2>Gyroscope, raw, 52 Hz, 10 s</h2><canvas id="vGyro"></canvas></div>
+    </div>
+    <div class="grid2">
+      <div class="panel"><h2>Pulse-to-pulse intervals (device-derived, newest first; empty in backup mode: PPI is recorded on the sensor)</h2><div class="scroll" style="max-height: 300px">
+        <table><thead><tr><th>Time</th><th>PPI ms</th><th>HR</th><th>Error ms</th><th>Skin contact</th><th>Blocker</th></tr></thead><tbody id="vPpiRows"></tbody></table></div></div>
+      <div class="panel"><h2>Collector events (connect, clock set, stream starts, watchdogs)</h2><div class="scroll" style="max-height: 300px">
+        <table><thead><tr><th>Time</th><th>Event</th><th>Detail</th></tr></thead><tbody id="vEventRows"></tbody></table></div></div>
+    </div>
+  </div></section>
+  <section id="tab-pm5"><div class="devhead procbar"><span class="title">Concept2 PM5 collector</span><span class="spacer"></span><button class="primary" data-proc="pm5" data-act="start">Start collector</button><button class="danger" data-proc="pm5" data-act="stop">Stop collector</button></div><iframe id="frame-pm5" class="withbar" title="PM5 live view"></iframe></section>
+
+  <section id="tab-seca"><div class="pad">
+    <div class="row">
+      <label>Connection <select id="secaTransport"><option value="bluetooth">Bluetooth</option><option value="usb">USB</option></select></label>
+      <label><span id="secaDeviceLabel">Device</span> <select id="secaVolume"></select></label>
+      <label>Rate <select id="secaRate"></select></label>
+      <label><input type="checkbox" id="secaContact"> contact detection (openlead)</label>
+      <button id="secaAccess">Allow USB access</button>
+      <button class="primary" id="secaStart">Start capture</button>
+      <button class="danger" id="secaStop">Stop (standby)</button>
+      <span id="secaState" class="dim"></span>
+    </div>
+    <div class="note">Bluetooth: pair the CT331 in System Settings › Bluetooth once (it then appears as a /dev/cu.… port), switch it on and close other seca software; Bluetooth accepts up to 8 kHz but is not gap-free: 8 kHz exceeds the link and loses blocks, 2 kHz (the default) is the safe rate, and either way watch Missing blocks. USB: connect the cable, press Allow USB access on first use. The capture writes raw TX/RX frames to <span class="mono" id="secaDir">data/seca_usb/…</span>. The traces below are box-car averaged to about 500 Hz for display only; the journal keeps every raw byte.</div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Requested rate</div><div class="v" id="s-rate">–</div></div>
+      <div class="tile"><div class="k">Delivered (samples/s/ch)</div><div class="v" id="s-delivered">–</div></div>
+      <div class="tile"><div class="k">Blocks (32 samples)</div><div class="v" id="s-blocks">–</div></div>
+      <div class="tile"><div class="k">Missing blocks</div><div class="v" id="s-missing">–</div></div>
+      <div class="tile"><div class="k">Counter gaps</div><div class="v" id="s-gaps">–</div></div>
+      <div class="tile"><div class="k">RX frames / acquisition</div><div class="v" id="s-rx">–</div></div>
+      <div class="tile"><div class="k">Idle RX</div><div class="v" id="s-idle">–</div></div>
+      <div class="tile"><div class="k">Malformed / decode err</div><div class="v" id="s-bad">–</div></div>
+      <div class="tile"><div class="k">RX kB/s</div><div class="v" id="s-kbps">–</div></div>
+      <div class="tile"><div class="k">Last frame age</div><div class="v" id="s-age">–</div></div>
+      <div class="tile"><div class="k">Battery</div><div class="v" id="s-battery">–</div></div>
+      <div class="tile"><div class="k">Lead-off (V1–V6, I, II)</div><div class="v mono" id="s-leadoff">–</div></div>
+    </div>
+    <div class="panel">
+      <div class="row" style="justify-content: space-between"><h2>12-lead ECG, 10 s sweep, mV (derived limb leads from I and II)</h2>
+        <label class="dim">Range ± <select id="ecgRange"><option>0.5</option><option selected>1</option><option>2</option><option>5</option></select> mV</label></div>
+      <canvas id="ecg"></canvas>
+    </div>
+    <div class="grid2">
+      <div class="panel"><h2>Device configuration reply</h2><pre class="mono" id="secaConfig">–</pre></div>
+      <div class="panel"><h2>Capture events</h2><div class="scroll"><table><tbody id="secaEvents"></tbody></table></div></div>
+    </div>
+  </div></section>
+
+  <section id="tab-bp5s"><div class="pad">
+    <div class="row">
+      <label>Inflate after <input type="number" id="bpDelay" min="0" max="600" value="5" style="width: 60px"> s</label>
+      <button class="primary" id="bpMeasure">Measure (inflates cuff)</button>
+      <button class="primary" id="bpLoop">Loop: measure every 30 s</button>
+      <button id="bpInfo">Battery, clock &amp; memory</button>
+      <button class="danger" id="bpStop">Stop / deflate</button>
+      <span id="bpState" class="dim"></span>
+    </div>
+    <div class="note">Press the cuff's button to wake it if it is not advertising. Readings are valid only with the arm relaxed, still and supported at heart level: take them supine, seated and after the row, not while rowing.</div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Systolic</div><div class="v big" id="b-sys">–</div></div>
+      <div class="tile"><div class="k">Diastolic</div><div class="v big" id="b-dia">–</div></div>
+      <div class="tile"><div class="k">Pulse</div><div class="v big" id="b-pulse">–</div></div>
+      <div class="tile"><div class="k">Cuff pressure (mmHg)</div><div class="v big" id="b-pressure">–</div></div>
+      <div class="tile"><div class="k">Phase</div><div class="v" id="b-phase">–</div></div>
+      <div class="tile"><div class="k">Pulse samples / recovered</div><div class="v" id="b-samples">–</div></div>
+      <div class="tile"><div class="k">Battery</div><div class="v" id="b-battery">–</div></div>
+      <div class="tile"><div class="k">Last frame age</div><div class="v" id="b-age">–</div></div>
+    </div>
+    <div class="grid2">
+      <div class="panel"><h2>Cuff pressure (mmHg) against time since the measurement started</h2><canvas id="bpPressure"></canvas></div>
+      <div class="panel"><h2>Pulse channel (raw, 50 Hz), beats marked</h2><canvas id="bpPulse"></canvas></div>
+    </div>
+    <div class="panel"><h2>Readings</h2><div class="scroll"><table>
+      <thead><tr><th>Time</th><th>Origin</th><th>SYS</th><th>DIA</th><th>Pulse</th><th>IHB</th><th>HSD</th><th>Movement</th><th>Index</th></tr></thead>
+      <tbody id="bpReadings"></tbody></table></div></div>
+    <div class="grid2">
+      <div class="panel"><h2>Raw GATT frames (newest first)</h2><div class="scroll"><table><tbody id="bpRaw"></tbody></table></div></div>
+      <div class="panel"><h2>Events</h2><div class="scroll"><table><tbody id="bpEvents"></tbody></table></div></div>
+    </div>
+  </div></section>
+
+  <section id="tab-procs"><div class="pad">
+    <div class="panel"><h2>Processes (data dir <span class="mono" id="dataDir"></span>)</h2>
+      <table><thead><tr><th>Process</th><th>State</th><th>PID</th><th>Runs</th><th>Last exit</th><th>Data age</th><th></th></tr></thead><tbody id="procRows"></tbody></table></div>
+    <div class="panel"><h2>Log: <span id="logName">h10</span></h2><div class="scroll" style="max-height: 480px"><pre class="mono" id="logText"></pre></div></div>
+  </div></section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let state = null;
+let activeTab = "overview";
+let logName = "h10";
+
+function text(id, value) { $(id).textContent = value === null || value === undefined || value === "" ? "–" : String(value); }
+function fmtAge(ms) {
+  if (ms === null || ms === undefined) return "no data";
+  if (ms < 1500) return "live";
+  if (ms < 90000) return Math.round(ms / 1000) + " s ago";
+  if (ms < 5400000) return Math.round(ms / 60000) + " min ago";
+  return Math.round(ms / 3600000) + " h ago";
+}
+function fmtClock(ns) {
+  if (ns === null || ns === undefined) return "–";
+  return new Date(ns / 1e6).toLocaleTimeString([], { hour12: false });
+}
+function fmtPace(s) {
+  if (!s) return "–";
+  const m = Math.floor(s / 60);
+  return m + ":" + (s - m * 60).toFixed(1).padStart(4, "0");
+}
+function setDot(id, level) { $(id).className = "dot " + level; }
+function proc(name) { return state ? state.processes.find((p) => p.name === name) : null; }
+async function post(url, body) {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-OpenPhys-Studio": "1" }, body: JSON.stringify(body || {}) });
+  let payload = {};
+  try { payload = await res.json(); } catch (_) { /* empty body */ }
+  if (!res.ok || payload.ok === false) throw new Error(payload.error || res.statusText);
+  return payload;
+}
+function row(cells, cls) {
+  const tr = document.createElement("tr");
+  if (cls) tr.className = cls;
+  for (const c of cells) {
+    const td = document.createElement("td");
+    if (c && typeof c === "object") { td.textContent = c.text; td.className = c.cls || ""; } else td.textContent = c === null || c === undefined ? "–" : String(c);
+    tr.appendChild(td);
+  }
+  return tr;
+}
+function prependBounded(tbody, tr, limit) {
+  tbody.insertBefore(tr, tbody.firstChild);
+  while (tbody.children.length > limit) tbody.removeChild(tbody.lastChild);
+}
+
+// ---------- tabs ----------
+function showTab(tab) {
+  activeTab = tab;
+  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("active", b.dataset.tab === tab);
+  for (const s of document.querySelectorAll("main > section")) s.classList.toggle("active", s.id === "tab-" + tab);
+  resizeCanvases();
+}
+for (const b of document.querySelectorAll("nav button, .chip")) b.addEventListener("click", () => showTab(b.dataset.tab));
+
+// ---------- markers ----------
+async function mark(label) {
+  $("markerStatus").textContent = "writing " + label + "…";
+  try {
+    const r = await post("/api/marker", { label });
+    $("markerStatus").textContent = "marked " + r.label + " at " + fmtClock(r.collector_unix_ns);
+    $("markerStatus").className = "ok";
+    pollState();
+  } catch (err) {
+    $("markerStatus").textContent = "marker failed: " + err.message;
+    $("markerStatus").className = "bad";
+  }
+}
+for (const b of document.querySelectorAll("[data-marker]")) b.addEventListener("click", () => mark(b.dataset.marker));
+$("markerCustom").addEventListener("click", () => { const v = $("markerText").value.trim(); if (v) { mark(v); $("markerText").value = ""; } });
+$("markerText").addEventListener("keydown", (e) => { if (e.key === "Enter") $("markerCustom").click(); });
+
+// ---------- state polling ----------
+function procLevel(p, ageMs, freshMs) {
+  if (!p) return "";
+  if (p.phase === "running" && ageMs !== null && ageMs !== undefined && ageMs < freshMs) return "ok";
+  if (p.phase === "running" || p.phase === "backoff" || p.phase === "stopping") return "warn";
+  if (p.last_exit_ok === false) return "bad";
+  return "";
+}
+function phaseText(p) {
+  if (!p) return "–";
+  if (p.phase === "stopped") return p.last_exit ? "stopped (" + p.last_exit + ")" : "stopped";
+  return p.phase;
+}
+function renderState() {
+  const ages = state.data_age_ms;
+  const h10 = proc("h10");
+  const hs = state.h10 || {};
+  const ecgLive = hs.ecg_packets_per_s > 0;
+  setDot("dot-h10", ecgLive ? "ok" : procLevel(h10, null, 0));
+  text("chip-h10", ecgLive ? "ECG live · HR " + (hs.hr_bpm ?? "–") + " bpm" : phaseText(h10) + " · no ECG");
+  const verity = proc("verity");
+  const vs = state.verity || {};
+  const ppgLive = vs.ppg_packets_per_s > 0;
+  setDot("dot-verity", ppgLive ? "ok" : procLevel(verity, null, 0));
+  text("chip-verity", ppgLive ? "PPG live · HR " + (vs.hr_bpm ?? "–") + " bpm" : phaseText(verity) + " · no PPG");
+  renderPhase();
+  renderTest();
+  renderMarkers();
+
+  const pm5 = proc("pm5");
+  setDot("dot-pm5", procLevel(pm5, ages.pm5, 3000));
+  const st = state.pm5.status;
+  let pm5Detail = phaseText(pm5) + " · " + fmtAge(ages.pm5);
+  if (st && ages.pm5 !== null && ages.pm5 < 5000) {
+    pm5Detail = (st.power_w ?? "–") + " W · " + fmtPace(st.pace_s_per_500m) + " · " + (st.work_distance_m !== null && st.work_distance_m !== undefined ? Math.round(st.work_distance_m) + " m" : "–") + " · " + (st.cadence_spm ?? "–") + " spm";
+  }
+  text("chip-pm5", pm5Detail);
+
+  const seca = proc("seca");
+  const secaAge = state.seca ? state.seca.journal_age_ms : null;
+  setDot("dot-seca", procLevel(seca, secaAge, 3000));
+  const viewing = seca && seca.phase === "stopped" && state.seca && state.seca.dir && secaAge !== null && secaAge < 3000;
+  if (viewing) setDot("dot-seca", "ok");
+  if (viewing) text("chip-seca", "journal live · " + (state.seca.rate_hz || "?") + " Hz"); else text("chip-seca", seca && seca.phase !== "stopped" ? phaseText(seca) + " · " + (state.seca.rate_hz || "?") + " Hz · " + fmtAge(secaAge) : (state.seca_ports.length ? "Bluetooth paired · idle" : (state.seca_volumes.length ? "USB volume found · idle" : "not connected")) + (seca && seca.last_exit ? " · " + seca.last_exit : ""));
+  if (seca && seca.phase === "stopped" && seca.last_exit_ok === false) setDot("dot-seca", "bad");
+
+  const bp = proc("bp5s");
+  const last = state.bp5s_last_reading;
+  setDot("dot-bp5s", bp && bp.phase === "running" ? "warn" : (bp && bp.last_exit_ok === false ? "bad" : (last ? "ok" : "")));
+  text("chip-bp5s", bp && bp.phase === "running" ? "session running · " + fmtAge(ages.bp5s) : (last ? last.systolic_mmhg + "/" + last.diastolic_mmhg + " · " + last.pulse_bpm + " bpm · " + fmtClock(last.unix_ns) : "idle") + (bp && bp.last_exit_ok === false ? " · " + bp.last_exit : ""));
+
+  // seca controls
+  const tSel = $("secaTransport");
+  if (!tSel.dataset.init) {
+    // Default to Bluetooth when a paired seca port exists and no USB volume is mounted.
+    tSel.value = state.seca_ports.length && !state.seca_volumes.length ? "bluetooth" : (state.seca_volumes.length ? "usb" : "bluetooth");
+    tSel.dataset.init = "1";
+  }
+  const bt = tSel.value === "bluetooth";
+  const vols = bt ? state.seca_ports : state.seca_volumes;
+  text("secaDeviceLabel", bt ? "Port" : "Volume");
+  const volSel = $("secaVolume");
+  const current = volSel.value;
+  const listKey = tSel.value + JSON.stringify(vols);
+  if (volSel.dataset.list !== listKey) {
+    volSel.textContent = "";
+    if (!vols.length) { const o = document.createElement("option"); o.value = ""; o.textContent = bt ? "no paired seca port" : "no seca volume mounted"; volSel.appendChild(o); }
+    for (const v of vols) { const o = document.createElement("option"); o.value = v; o.textContent = v; volSel.appendChild(o); }
+    volSel.dataset.list = listKey;
+    if (vols.includes(current)) volSel.value = current;
+  }
+  const rateSel = $("secaRate");
+  const rates = bt ? state.seca_bt_rates : state.seca_rates;
+  if (rateSel.dataset.list !== JSON.stringify(rates)) {
+    const keep = Number(rateSel.value) || state.seca_default_rate;
+    rateSel.textContent = "";
+    for (const r of rates) { const o = document.createElement("option"); o.value = r; o.textContent = r + " Hz"; rateSel.appendChild(o); }
+    rateSel.value = rates.includes(keep) ? keep : rates[rates.length - 1];
+    rateSel.dataset.list = JSON.stringify(rates);
+  }
+  const secaActive = seca && (seca.phase !== "stopped" || seca.wanted);
+  $("secaStart").disabled = secaActive || !vols.length;
+  $("secaAccess").style.display = bt ? "none" : "";
+  $("secaAccess").disabled = secaActive || !vols.length;
+  $("secaStop").disabled = !secaActive;
+  text("secaState", seca ? phaseText(seca) : "");
+  if (state.seca && state.seca.dir) text("secaDir", state.seca.dir);
+
+  // bp controls
+  const bpActive = bp && (bp.phase !== "stopped" || bp.wanted);
+  const loop = state.bp_loop || {};
+  const loopBtn = $("bpLoop");
+  loopBtn.textContent = loop.running ? "Stop loop (" + loop.measurements_started + " started" + (loop.next_start_unix_ms && !bpActive ? ", next in " + Math.max(0, Math.round((loop.next_start_unix_ms - state.now_unix_ms) / 1000)) + " s" : "") + ")" : "Loop: measure every 30 s";
+  loopBtn.className = loop.running ? "danger" : "primary";
+  $("bpMeasure").disabled = bpActive || loop.running;
+  $("bpInfo").disabled = bpActive || loop.running;
+  $("bpStop").disabled = !bpActive && !loop.running;
+  text("bpState", bp ? phaseText(bp) + (bp.args.length ? " · " + bp.args[1] : "") : "");
+
+  // start/stop buttons for supervised collectors (overview cards and device tabs)
+  for (const b of document.querySelectorAll("button[data-proc]")) {
+    const p = proc(b.dataset.proc);
+    const wanted = !!(p && p.wanted);
+    b.disabled = !p || (b.dataset.act === "start" ? wanted : !wanted);
+  }
+  // processes tab
+  text("dataDir", state.data_dir);
+  const ageFor = { h10: ages.h10, verity: ages.verity, h10_live: ages.markers, pm5: ages.pm5, bp5s: ages.bp5s, seca: secaAge };
+  const tbody = $("procRows");
+  tbody.textContent = "";
+  for (const p of state.processes) {
+    const tr = row([p.label, { text: phaseText(p), cls: p.phase === "running" ? "ok" : (p.last_exit_ok === false ? "bad" : "") }, p.pid, p.runs, p.last_exit, p.name in ageFor ? fmtAge(ageFor[p.name]) : ""]);
+    const td = document.createElement("td");
+    if (["h10", "verity", "h10_live", "pm5", "pm5_live"].includes(p.name)) {
+      const b = document.createElement("button");
+      const running = p.wanted;
+      b.textContent = running ? "Stop" : "Start";
+      b.addEventListener("click", () => post("/api/proc/" + p.name + "/" + (running ? "stop" : "start")).then(pollState).catch((e) => alertLine(e)));
+      td.appendChild(b);
+    }
+    const lb = document.createElement("button");
+    lb.textContent = "Log";
+    lb.addEventListener("click", () => { logName = p.name; text("logName", p.label); pollLog(); });
+    td.appendChild(lb);
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+  const conflicts = state.conflicts || [];
+  $("conflicts").style.display = conflicts.length ? "block" : "none";
+  $("conflicts").textContent = conflicts.length ? "Stop these first, they compete for a device: " + conflicts.join(" · ") : "";
+  renderOverview();
+  $("clock").textContent = new Date(state.now_unix_ms).toLocaleTimeString([], { hour12: false });
+}
+const PHASES = {};
+for (const b of document.querySelectorAll("[data-phase]")) PHASES[b.dataset.marker] = b.dataset.phase;
+function fmtElapsed(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(t / 60), sec = t % 60;
+  return m + ":" + String(sec).padStart(2, "0");
+}
+// Phase alarms: a phase button with data-alarm-min beeps once, for 3 s, that many minutes after its
+// marker, while it is still the current phase. Only within ALARM_GRACE_MS of the deadline, so a page
+// reload long afterwards stays quiet.
+const ALARM_MIN = {};
+for (const b of document.querySelectorAll("[data-alarm-min]")) ALARM_MIN[b.dataset.marker] = Number(b.dataset.alarmMin);
+const ALARM_GRACE_MS = 60000;
+const alarmsFired = new Set();
+let audioCtx = null;
+function audio() {
+  if (!audioCtx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) audioCtx = new AC(); }
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  return audioCtx;
+}
+// Browsers only allow audio after a user gesture: unlock it on the first click anywhere.
+document.addEventListener("pointerdown", audio, { capture: true });
+function beep(seconds) {
+  const ctx = audio();
+  if (!ctx) return;
+  const gain = ctx.createGain(), osc = ctx.createOscillator();
+  osc.type = "square";
+  osc.frequency.value = 880;
+  gain.gain.value = 0;
+  const t0 = ctx.currentTime + 0.05;
+  for (let t = 0; t < seconds; t += 0.5) {
+    gain.gain.setValueAtTime(0.25, t0 + t);
+    gain.gain.setValueAtTime(0, t0 + t + 0.3);
+  }
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + seconds);
+}
+$("alarmTest").addEventListener("click", () => beep(3));
+function checkPhaseAlarm(last, elapsedMs) {
+  const min = last ? ALARM_MIN[last.label] : undefined;
+  if (!min) return "";
+  const key = last.label + "@" + last.unix_ns, due = min * 60000;
+  if (elapsedMs >= due && elapsedMs < due + ALARM_GRACE_MS && !alarmsFired.has(key)) {
+    alarmsFired.add(key);
+    beep(3);
+  }
+  // Round the countdown up, so it reads 0:01 rather than 0:00 in the last second.
+  return elapsedMs >= due ? " · " + min + " min reached" : " · alarm in " + fmtElapsed(due - elapsedMs + 999);
+}
+function renderPhase() {
+  const markers = state.markers || [];
+  const last = [...markers].reverse().find((m) => m.label in PHASES);
+  for (const b of document.querySelectorAll("[data-phase]")) b.classList.toggle("current", !!last && b.dataset.marker === last.label);
+  const elapsedMs = last ? state.now_unix_ms - last.unix_ns / 1e6 : 0;
+  const alarm = checkPhaseAlarm(last, elapsedMs);
+  $("phase").textContent = last ? PHASES[last.label] + " " + fmtElapsed(elapsedMs) + alarm : "";
+  $("phase").classList.toggle("warn", alarm.endsWith("reached"));
+}
+function renderMarkers() {
+  const tbody = $("markerRows");
+  const markers = state.markers || [];
+  if (tbody.dataset.count === String(markers.length)) return;
+  tbody.dataset.count = String(markers.length);
+  tbody.textContent = "";
+  for (const m of [...markers].reverse()) tbody.appendChild(row([fmtClock(m.unix_ns), m.label, m.note || ""], m.label in PHASES ? "ok" : ""));
+}
+function renderTest() {
+  const run = state.test_run || {};
+  const tbody = $("testRows");
+  tbody.textContent = "";
+  for (const c of run.checks || []) tbody.appendChild(row([c.label, { text: c.status, cls: "st-" + c.status }, c.detail]));
+  $("testRun").disabled = !!run.running;
+  $("testStop").style.display = run.running ? "" : "none";
+  $("testRun").textContent = run.running ? "Testing…" : (run.checks && run.checks.length ? "Run test again" : "Run test");
+  if (run.checks && run.checks.length && !run.running) {
+    const fails = run.checks.filter((c) => c.status === "fail").length, warns = run.checks.filter((c) => c.status === "warn").length;
+    $("testSummary").textContent = run.cancelled ? "Test stopped; unfinished checks were cancelled." : fails ? fails + " check(s) failed: fix them and run the test again." : (warns ? "Passed with " + warns + " warning(s)." : "All checks passed: ready to record.");
+    $("testSummary").className = "note " + (run.cancelled ? "warn" : (fails ? "bad" : (warns ? "warn" : "ok")));
+  } else $("testSummary").textContent = run.running ? "Running…" : "";
+}
+$("testStop").addEventListener("click", () => {
+  $("testStop").disabled = true;
+  post("/api/test/stop").then(pollState).catch((e) => { $("testSummary").textContent = e.message; }).finally(() => { $("testStop").disabled = false; });
+});
+$("testRun").addEventListener("click", () => {
+  const rate = Number($("secaRate").value) || (state && state.seca_default_rate) || 1000;
+  post("/api/test/start", { seca_rate_hz: rate, seca_transport: $("secaTransport").value, seca_device: $("secaVolume").value || null }).then(pollState).catch((e) => { $("testSummary").textContent = e.message; });
+});
+// ---------- start / stop all devices ----------
+function showAll(text, cls) {
+  const el = $("allStatus");
+  el.style.display = "block";
+  el.textContent = text;
+  el.className = cls || "dim";
+}
+function describeDevices(devices) {
+  const names = { h10: "H10", verity: "Verity Sense", pm5: "PM5", seca: "seca", bp5s: "BP5S" };
+  return Object.entries(devices || {}).map(([k, v]) => (names[k] || k) + ": " + v).join(" · ");
+}
+$("allStart").addEventListener("click", async () => {
+  $("allStart").disabled = true;
+  showAll("starting all devices…");
+  try {
+    const r = await post("/api/all/start", {
+      seca_transport: $("secaTransport").value,
+      seca_rate_hz: Number($("secaRate").value) || (state && state.seca_default_rate) || 2000,
+      seca_device: $("secaVolume").value || null,
+      seca_contact_detection: $("secaContact").checked,
+      bp_loop: $("allBp").checked,
+    });
+    const text = describeDevices(r.devices);
+    showAll("Started — " + text, /not started/.test(text) ? "warn" : "ok");
+    pollState();
+  } catch (err) {
+    showAll("start failed: " + err.message, "bad");
+  } finally {
+    $("allStart").disabled = false;
+  }
+});
+let stopArmedUntil = 0;
+$("allStop").addEventListener("click", async () => {
+  // Two clicks within 4 s, so a stray click cannot end a recording.
+  if (Date.now() > stopArmedUntil) {
+    stopArmedUntil = Date.now() + 4000;
+    $("allStop").textContent = "Click again to stop";
+    setTimeout(() => { if (Date.now() > stopArmedUntil) $("allStop").textContent = "Stop all devices"; }, 4100);
+    return;
+  }
+  stopArmedUntil = 0;
+  $("allStop").textContent = "Stop all devices";
+  $("allStop").disabled = true;
+  showAll("stopping all devices (seca to standby, cuff deflating, collectors closing their files)…");
+  try {
+    const r = await post("/api/all/stop");
+    showAll("Stopped — " + describeDevices(r.devices), "dim");
+    pollState();
+  } catch (err) {
+    showAll("stop failed: " + err.message, "bad");
+  } finally {
+    $("allStop").disabled = false;
+  }
+});
+
+function alertLine(err) { $("markerStatus").textContent = String(err.message || err); $("markerStatus").className = "bad"; }
+async function pollState() {
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    state = await res.json();
+    if (!$("frame-h10").src) {
+      $("frame-h10").src = "http://" + location.hostname + ":" + state.ports.h10 + "/";
+      $("frame-pm5").src = "http://" + location.hostname + ":" + state.ports.pm5 + "/";
+    }
+    renderState();
+  } catch (err) {
+    $("clock").textContent = "studio not reachable";
+    $("clock").className = "bad";
+  }
+}
+async function pollLog() {
+  if (activeTab !== "procs") return;
+  try {
+    const res = await fetch("/api/log/" + logName, { cache: "no-store" });
+    const payload = await res.json();
+    const pre = $("logText");
+    const atBottom = pre.parentElement.scrollTop + pre.parentElement.clientHeight >= pre.parentElement.scrollHeight - 20;
+    pre.textContent = (payload.lines || []).join("\n");
+    if (atBottom) pre.parentElement.scrollTop = pre.parentElement.scrollHeight;
+  } catch (_) { /* retried next tick */ }
+}
+setInterval(pollState, 1000);
+setInterval(pollLog, 2000);
+pollState();
+
+// ---------- seca ----------
+$("secaStart").addEventListener("click", async () => {
+  try {
+    await post("/api/seca/start", { rate_hz: Number($("secaRate").value), transport: $("secaTransport").value, device: $("secaVolume").value || null, contact_detection: $("secaContact").checked });
+    resetEcg(0);
+    pollState();
+  } catch (err) { text("secaState", "start failed: " + err.message); }
+});
+$("secaTransport").addEventListener("change", () => { if (state) renderState(); });
+$("secaAccess").addEventListener("click", () => post("/api/seca/access", { volume: $("secaVolume").value || null }).then(pollState).catch((e) => text("secaState", e.message)));
+$("secaStop").addEventListener("click", () => post("/api/seca/stop").then(pollState).catch((e) => text("secaState", e.message)));
+
+const LEAD_NAMES = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"];
+const ecg = { hz: 0, n: 0, pos: 0, buf: [], filled: 0 };
+let secaLast = { rx_bytes: 0, t: 0, kbps: null };
+function resetEcg(hz) {
+  ecg.hz = hz; ecg.n = Math.max(1, Math.round(hz * 10)); ecg.pos = 0; ecg.filled = 0;
+  ecg.buf = LEAD_NAMES.map(() => new Float32Array(ecg.n).fill(NaN));
+}
+function pushEcg(msg) {
+  if (msg.display_hz !== ecg.hz) resetEcg(msg.display_hz);
+  const len = msg.leads[0].length;
+  for (let i = 0; i < len; i++) {
+    for (let l = 0; l < 12; l++) { const v = msg.leads[l][i]; ecg.buf[l][ecg.pos] = v === null ? NaN : v; }
+    ecg.pos = (ecg.pos + 1) % ecg.n;
+    ecg.filled = Math.min(ecg.n, ecg.filled + 1);
+  }
+}
+function renderSecaStats(s) {
+  if (!s) return;
+  secaStatsLast = s;
+  text("s-rate", s.rate_hz ? s.rate_hz + " Hz" : null);
+  text("s-delivered", s.delivered_hz ? s.delivered_hz.toFixed(0) : null);
+  text("s-blocks", s.blocks);
+  text("s-missing", s.missing_blocks);
+  $("s-missing").className = "v" + (s.missing_blocks ? " warn" : "");
+  text("s-gaps", s.gap_events);
+  text("s-rx", s.rx + " / " + s.acquisition_rx);
+  text("s-idle", s.idle_rx);
+  text("s-bad", s.malformed_rx + " / " + s.decode_errors);
+  $("s-bad").className = "v" + (s.malformed_rx || s.decode_errors ? " bad" : "");
+  const now = performance.now();
+  if (secaLast.t && now - secaLast.t > 900) {
+    secaLast.kbps = Math.max(0, (s.rx_bytes - secaLast.rx_bytes) / 1024 / ((now - secaLast.t) / 1000));
+    secaLast = { rx_bytes: s.rx_bytes, t: now, kbps: secaLast.kbps };
+  } else if (!secaLast.t) secaLast = { rx_bytes: s.rx_bytes, t: now, kbps: null };
+  text("s-kbps", secaLast.kbps === null ? null : secaLast.kbps.toFixed(1));
+  text("s-age", s.last_rx_unix_ns ? ((Date.now() * 1e6 - s.last_rx_unix_ns) / 1e9).toFixed(1) + " s" : null);
+  text("s-battery", s.battery_percent === null ? null : s.battery_percent + "%" + (s.charging ? " ⚡" : ""));
+  if (s.lead_off_mask === null || s.lead_off_mask === undefined) text("s-leadoff", null);
+  else {
+    const names = ["V1", "V2", "V3", "V4", "V5", "V6", "I", "II"];
+    const off = names.filter((_, i) => s.lead_off_mask & (1 << i));
+    text("s-leadoff", off.length ? "OFF: " + off.join(" ") : "none");
+    $("s-leadoff").className = "v mono" + (off.length ? " bad" : "");
+  }
+  if (s.configuration) text("secaConfig", s.configuration.replace(/\r/g, "\n"));
+}
+function secaEvent(m) {
+  const cls = m.severity === "error" ? "bad" : (m.severity === "warning" ? "warn" : "");
+  prependBounded($("secaEvents"), row([fmtClock(m.unix_ns), m.event, JSON.stringify(m.details || {})], cls), 200);
+}
+function connect(url, onMessage) {
+  let es = null;
+  const open = () => {
+    es = new EventSource(url);
+    es.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === "lagged") { es.close(); setTimeout(open, 200); return; }
+      onMessage(m);
+    };
+    es.onerror = () => { es.close(); setTimeout(open, 2000); };
+  };
+  open();
+}
+connect("/events/seca", (m) => {
+  if (m.type === "snapshot") {
+    $("secaEvents").textContent = "";
+    for (const e of m.events || []) secaEvent(e);
+    if (m.session) resetEcg(m.session.display_hz);
+    renderSecaStats(m.stats);
+  } else if (m.type === "session") { resetEcg(m.display_hz); $("secaEvents").textContent = ""; secaLast = { rx_bytes: 0, t: 0, kbps: null }; }
+  else if (m.type === "ecg") pushEcg(m);
+  else if (m.type === "stats") renderSecaStats(m);
+  else if (m.type === "event") secaEvent(m);
+});
+
+// ---------- canvases ----------
+function fitCanvas(c) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+  if (w && h && (c.width !== w || c.height !== h)) { c.width = w; c.height = h; }
+  return dpr;
+}
+function resizeCanvases() { for (const id of ["ecg", "bpPressure", "bpPulse", "ovH10", "ovVerity", "ovPm5", "ovSeca", "vPpg", "vAcc", "vGyro", "ovBpP", "ovBpU"]) fitCanvas($(id)); }
+window.addEventListener("resize", resizeCanvases);
+
+function drawEcg() {
+  const c = $("ecg");
+  if (activeTab !== "seca" || !c.clientWidth) return;
+  const dpr = fitCanvas(c);
+  const g = c.getContext("2d");
+  g.fillStyle = "#0b0c0d"; g.fillRect(0, 0, c.width, c.height);
+  const cols = 2, rows = 6, cw = c.width / cols, rh = c.height / rows;
+  const range = Number($("ecgRange").value);
+  g.font = (11 * dpr) + "px -apple-system, sans-serif";
+  for (let l = 0; l < 12; l++) {
+    const col = l < 6 ? 0 : 1, r = l % 6, x0 = col * cw, y0 = r * rh, mid = y0 + rh / 2;
+    g.strokeStyle = "#1d2125"; g.lineWidth = 1;
+    g.strokeRect(x0 + 0.5, y0 + 0.5, cw - 1, rh - 1);
+    for (let s = 1; s < 10; s++) { const x = x0 + (cw * s) / 10; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y0 + rh); g.stroke(); }
+    g.fillStyle = "#8f949a"; g.fillText(LEAD_NAMES[l], x0 + 6 * dpr, y0 + 14 * dpr);
+    if (!ecg.n || !ecg.filled) continue;
+    const buf = ecg.buf[l];
+    // Baseline: mean of the valid samples on screen.
+    let sum = 0, cnt = 0;
+    for (let i = 0; i < ecg.n; i += 4) { const v = buf[i]; if (!Number.isNaN(v)) { sum += v; cnt++; } }
+    if (!cnt) { g.fillStyle = "#ff6b6b"; g.fillText("no data / lead off", x0 + 40 * dpr, y0 + 14 * dpr); continue; }
+    const base = sum / cnt, scale = (rh / 2) / range;
+    g.strokeStyle = "#7fe0a0"; g.lineWidth = 1.2 * dpr; g.beginPath();
+    let pen = false;
+    const step = Math.max(1, Math.floor(ecg.n / cw));
+    for (let i = 0; i < ecg.n; i += step) {
+      // Sweep: blank a short gap ahead of the write position.
+      const ahead = (i - ecg.pos + ecg.n) % ecg.n;
+      const v = buf[i];
+      if (Number.isNaN(v) || ahead < ecg.n * 0.015) { pen = false; continue; }
+      const x = x0 + (i / ecg.n) * cw;
+      const y = Math.max(y0, Math.min(y0 + rh, mid - (v - base) * scale));
+      if (pen) g.lineTo(x, y); else { g.moveTo(x, y); pen = true; }
+    }
+    g.stroke();
+  }
+}
+
+// ---------- BP5S ----------
+$("bpMeasure").addEventListener("click", () => post("/api/bp5s/measure", { delay_s: Number($("bpDelay").value) || 0 }).then(pollState).catch((e) => text("bpState", e.message)));
+$("bpLoop").addEventListener("click", () => {
+  const running = state && state.bp_loop && state.bp_loop.running;
+  post("/api/bp5s/loop/" + (running ? "stop" : "start"), { interval_s: 30 }).then(pollState).catch((e) => text("bpState", e.message));
+});
+$("bpInfo").addEventListener("click", () => post("/api/bp5s/info").then(pollState).catch((e) => text("bpState", e.message)));
+$("bpStop").addEventListener("click", () => post("/api/bp5s/stop").then(pollState).catch((e) => text("bpState", e.message)));
+
+const bp = { wave: [], measurement: null, lastNs: null };
+function bpWave(samples) {
+  for (const s of samples) {
+    if (bp.measurement !== s.m) { bp.measurement = s.m; bp.wave = []; }
+    bp.wave.push(s);
+    if (bp.wave.length > 12000) bp.wave.shift();
+  }
+  const last = bp.wave[bp.wave.length - 1];
+  if (last) {
+    text("b-pressure", last.p);
+    text("b-phase", last.phase + " #" + last.m);
+    const pulses = bp.wave.filter((s) => s.phase === "pulse");
+    text("b-samples", pulses.length + " / " + pulses.filter((s) => s.rec).length);
+  }
+}
+function bpReading(r) {
+  if (r.origin === "measurement") { text("b-sys", r.systolic_mmhg); text("b-dia", r.diastolic_mmhg); text("b-pulse", r.pulse_bpm); }
+  prependBounded($("bpReadings"), row([
+    r.device_unix_s ? new Date(r.device_unix_s * 1000).toLocaleString([], { hour12: false }) + " (cuff)" : fmtClock(r.unix_ns),
+    r.origin, r.systolic_mmhg, r.diastolic_mmhg, r.pulse_bpm, r.irregular_heartbeat ? "yes" : "no",
+    r.hsd === null ? "–" : (r.hsd ? "yes" : "no"), r.body_movement === null ? "–" : (r.body_movement ? "yes" : "no"),
+    r.origin === "measurement" ? "m" + r.measurement_index : "mem " + r.memory_index,
+  ]), 200);
+}
+function bpRaw(m) {
+  prependBounded($("bpRaw"), row([fmtClock(m.unix_ns), { text: m.dir, cls: m.dir === "tx" ? "warn" : "ok" }, m.uuid, { text: m.hex, cls: "mono" }]), 300);
+}
+function bpEvent(m) {
+  const cls = m.severity === "error" ? "bad" : (m.severity === "warning" ? "warn" : "");
+  prependBounded($("bpEvents"), row([fmtClock(m.unix_ns), m.event, m.detail], cls), 100);
+}
+connect("/events/bp5s", (m) => {
+  if (m.type === "snapshot") {
+    for (const id of ["bpReadings", "bpRaw", "bpEvents"]) $(id).textContent = "";
+    bp.wave = []; bp.measurement = null;
+    for (const r of m.readings || []) bpReading(r);
+    for (const r of m.raw || []) bpRaw(r);
+    for (const e of m.events || []) bpEvent(e);
+    bpWave(m.wave || []);
+    if (m.battery) text("b-battery", m.battery.percent + "%");
+    bp.lastNs = m.last_record_unix_ns;
+  } else if (m.type === "wave") bpWave(m.samples);
+  else if (m.type === "reading") bpReading(m);
+  else if (m.type === "raw") bpRaw(m);
+  else if (m.type === "event") bpEvent(m);
+  else if (m.type === "battery") text("b-battery", m.percent + "%");
+  else if (m.type === "session") { bp.wave = []; bp.measurement = null; }
+  else if (m.type === "record_time") bp.lastNs = m.unix_ns;
+});
+
+function axes(g, c, dpr, label) {
+  g.fillStyle = "#0b0c0d"; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#8f949a"; g.font = (11 * dpr) + "px -apple-system, sans-serif";
+  if (label) g.fillText(label, 6 * dpr, 14 * dpr);
+}
+function drawBp() {
+  if (activeTab !== "bp5s") return;
+  text("b-age", bp.lastNs ? fmtAge(Date.now() - bp.lastNs / 1e6) : null);
+  drawBpInto($("bpPressure"), $("bpPulse"));
+}
+function drawBpInto(pressureCanvas, pulseCanvas) {
+  // pressure
+  let c = pressureCanvas, dpr = fitCanvas(c), g = c.getContext("2d");
+  axes(g, c, dpr, bp.wave.length ? "" : "no measurement yet");
+  if (bp.wave.length) {
+    const t0 = bp.wave[0].unix_ns, t1 = Math.max(bp.wave[bp.wave.length - 1].unix_ns, t0 + 1e9);
+    const pmax = Math.max(50, ...bp.wave.map((s) => s.p)) * 1.08;
+    g.strokeStyle = "#1d2125";
+    for (let p = 0; p < pmax; p += 50) { const y = c.height - (p / pmax) * c.height; g.beginPath(); g.moveTo(0, y); g.lineTo(c.width, y); g.stroke(); g.fillText(String(p), 4 * dpr, y - 3 * dpr); }
+    g.strokeStyle = "#4fb3ff"; g.lineWidth = 1.5 * dpr; g.beginPath();
+    bp.wave.forEach((s, i) => { const x = ((s.unix_ns - t0) / (t1 - t0)) * c.width, y = c.height - (s.p / pmax) * c.height; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    g.stroke();
+    g.fillText(((t1 - t0) / 1e9).toFixed(0) + " s", c.width - 40 * dpr, c.height - 6 * dpr);
+  }
+  // pulse
+  c = pulseCanvas; dpr = fitCanvas(c); g = c.getContext("2d");
+  const pulses = bp.wave.filter((s) => s.phase === "pulse" && s.pulse !== null && s.i !== null);
+  axes(g, c, dpr, pulses.length ? "" : "pulse channel starts after the fill");
+  if (pulses.length > 1) {
+    const i0 = pulses[0].i, i1 = pulses[pulses.length - 1].i;
+    let lo = Infinity, hi = -Infinity;
+    for (const s of pulses) { lo = Math.min(lo, s.pulse); hi = Math.max(hi, s.pulse); }
+    if (hi === lo) hi = lo + 1;
+    const X = (i) => ((i - i0) / Math.max(1, i1 - i0)) * c.width, Y = (v) => c.height - 8 * dpr - ((v - lo) / (hi - lo)) * (c.height - 16 * dpr);
+    g.strokeStyle = "#f2c14e"; g.lineWidth = 1;
+    let prevBeat = false;
+    for (const s of pulses) { if (s.beat && !prevBeat) { g.beginPath(); g.moveTo(X(s.i), 0); g.lineTo(X(s.i), c.height); g.stroke(); } prevBeat = s.beat; }
+    g.strokeStyle = "#7fe0a0"; g.lineWidth = 1.3 * dpr; g.beginPath();
+    let prev = null;
+    for (const s of pulses) { const x = X(s.i), y = Y(s.pulse); if (prev !== null && s.i === prev + 1) g.lineTo(x, y); else g.moveTo(x, y); prev = s.i; }
+    g.stroke();
+    g.fillStyle = "#8f949a"; g.fillText(((i1 - i0) / 50).toFixed(0) + " s at 50 Hz", c.width - 90 * dpr, c.height - 6 * dpr);
+  }
+}
+
+
+// ---------- overview ----------
+const H10_N = 1300; // 10 s at 130 Hz
+const h10w = { buf: new Float32Array(H10_N).fill(NaN), pos: 0 };
+const pm5w = { cur: { index: null, samples: [] }, prev: [], status: null };
+let secaStatsLast = null;
+const PPG_N = 550; // 10 s at 55 Hz
+const ppgw = { buf: new Float32Array(PPG_N).fill(NaN), pos: 0 };
+// Raw PPG counts, negated so systole (more blood, less light) points up.
+function pushPpg(samples) {
+  for (const v of samples) { ppgw.buf[ppgw.pos] = -v; ppgw.pos = (ppgw.pos + 1) % PPG_N; }
+}
+function pushH10(samples) {
+  for (const v of samples) { h10w.buf[h10w.pos] = v / 1000; h10w.pos = (h10w.pos + 1) % H10_N; } // µV -> mV
+}
+connect("/events/overview", (m) => {
+  if (m.type === "snapshot") {
+    h10w.buf.fill(NaN); h10w.pos = 0; pushH10(m.ecg || []);
+    ppgw.buf.fill(NaN); ppgw.pos = 0; pushPpg(m.ppg || []);
+    const strokes = m.strokes || [];
+    if (strokes.length) pm5w.prev = strokes[strokes.length - 1].force_curve || [];
+    if (m.pm5_status) pm5w.status = m.pm5_status;
+  } else if (m.type === "h10_ecg") pushH10(m.samples);
+  else if (m.type === "verity_ppg") pushPpg(m.samples);
+  else if (m.type === "force_batch") {
+    if (pm5w.cur.index !== m.stroke_index) pm5w.cur = { index: m.stroke_index, samples: [] };
+    m.samples.forEach((v, k) => { pm5w.cur.samples[m.start + k] = v; });
+  } else if (m.type === "stroke") {
+    pm5w.prev = m.force_curve || [];
+    if (pm5w.cur.index === m.stroke_index) pm5w.cur = { index: null, samples: [] };
+  } else if (m.type === "status") pm5w.status = m;
+});
+
+/// Sweep traces: rows of {name, buf (mV), pos, n}; blank gap ahead of the write position.
+function drawSweep(c, rows, rangeMv) {
+  const dpr = fitCanvas(c), g = c.getContext("2d");
+  g.fillStyle = "#0b0c0d"; g.fillRect(0, 0, c.width, c.height);
+  g.font = (11 * dpr) + "px -apple-system, sans-serif";
+  const rh = c.height / rows.length;
+  rows.forEach((r, k) => {
+    const y0 = k * rh, mid = y0 + rh / 2;
+    g.strokeStyle = "#1d2125"; g.lineWidth = 1;
+    for (let s = 1; s < 10; s++) { const x = (c.width * s) / 10; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y0 + rh); g.stroke(); }
+    if (k) { g.beginPath(); g.moveTo(0, y0); g.lineTo(c.width, y0); g.stroke(); }
+    g.fillStyle = "#8f949a"; g.fillText(r.name, 6 * dpr, y0 + 14 * dpr);
+    if (!r.n) return;
+    let sum = 0, cnt = 0;
+    for (let i = 0; i < r.n; i += 2) { const v = r.buf[i]; if (!Number.isNaN(v)) { sum += v; cnt++; } }
+    if (!cnt) { g.fillStyle = "#8f949a"; g.fillText("waiting for data", 60 * dpr, y0 + 14 * dpr); return; }
+    let half = rangeMv;
+    if (half === null) {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < r.n; i++) { const v = r.buf[i]; if (!Number.isNaN(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+      half = Math.max(1, (hi - lo) / 2) * 1.1;
+      sum = (hi + lo) / 2 * cnt;
+    }
+    const base = sum / cnt, scale = (rh / 2) / half;
+    g.strokeStyle = "#7fe0a0"; g.lineWidth = 1.3 * dpr; g.beginPath();
+    let pen = false;
+    const step = Math.max(1, Math.floor(r.n / c.width));
+    for (let i = 0; i < r.n; i += step) {
+      const ahead = (i - r.pos + r.n) % r.n, v = r.buf[i];
+      if (Number.isNaN(v) || ahead < r.n * 0.015) { pen = false; continue; }
+      const x = (i / r.n) * c.width, y = Math.max(y0, Math.min(y0 + rh, mid - (v - base) * scale));
+      if (pen) g.lineTo(x, y); else { g.moveTo(x, y); pen = true; }
+    }
+    g.stroke();
+  });
+}
+function drawForce(c) {
+  const dpr = fitCanvas(c), g = c.getContext("2d");
+  g.fillStyle = "#0b0c0d"; g.fillRect(0, 0, c.width, c.height);
+  g.font = (11 * dpr) + "px -apple-system, sans-serif";
+  const cur = pm5w.cur.samples.filter((v) => v !== undefined), prev = pm5w.prev;
+  const len = Math.max(64, cur.length, prev.length) * 1.1;
+  const peak = Math.max(50, ...cur, ...prev) * 1.15;
+  g.strokeStyle = "#1d2125"; g.fillStyle = "#8f949a";
+  for (let f = 0; f < peak; f += 50) { const y = c.height - (f / peak) * c.height; g.beginPath(); g.moveTo(0, y); g.lineTo(c.width, y); g.stroke(); if (f) g.fillText(f + " lbf", 4 * dpr, y - 3 * dpr); }
+  const line = (arr, color, width) => {
+    if (arr.length < 2) return;
+    g.strokeStyle = color; g.lineWidth = width * dpr; g.beginPath();
+    arr.forEach((v, i) => { const x = (i / len) * c.width, y = c.height - (v / peak) * c.height; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    g.stroke();
+  };
+  line(prev, "#6b6b6b", 1.5);
+  line(cur, "#4fb3ff", 2.2);
+  g.fillStyle = "#8f949a";
+  g.fillText(cur.length ? "drive in progress (blue), previous stroke (grey)" : (prev.length ? "previous stroke, " + prev.length + " samples at 64 Hz" : "row to see the force curve"), 60 * dpr, 14 * dpr);
+}
+function renderOverview() {
+  if (!state) return;
+  const hs = state.h10 || {};
+  setDot("ovDot-h10", $("dot-h10").className.replace("dot", "").trim());
+  text("ovHr", hs.hr_bpm ?? null);
+  text("ovEcgRate", hs.ecg_packets_per_s ? hs.ecg_packets_per_s.toFixed(1) : null);
+  text("ovAccRate", hs.acc_packets_per_s ? hs.acc_packets_per_s.toFixed(1) : null);
+  text("ovH10State", $("chip-h10").textContent);
+  const vs = state.verity || {};
+  setDot("ovDot-verity", $("dot-verity").className.replace("dot", "").trim());
+  text("ovVerityHr", vs.hr_bpm ?? null);
+  text("ovPpgRate", vs.ppg_packets_per_s ? vs.ppg_packets_per_s.toFixed(1) : null);
+  text("ovVerityAccRate", vs.acc_packets_per_s ? vs.acc_packets_per_s.toFixed(1) : null);
+  text("ovVerityGyroRate", vs.gyro_packets_per_s ? vs.gyro_packets_per_s.toFixed(1) : null);
+  text("ovVerityPpiRate", vs.ppi_packets_per_s ? vs.ppi_packets_per_s.toFixed(1) : null);
+  text("ovVerityState", $("chip-verity").textContent);
+  const bat = (id, pct, suffix) => {
+    $(id).textContent = pct === null || pct === undefined ? "–" : pct + "%" + (suffix || "");
+    $(id).className = pct === null || pct === undefined ? "" : pct <= 15 ? "bad" : pct <= 30 ? "warn" : "ok";
+  };
+  bat("batH10", (state.h10 || {}).battery_percent);
+  bat("batVerity", vs.battery_percent);
+  bat("batSeca", secaStatsLast ? secaStatsLast.battery_percent : null);
+  const bb = state.bp5s_battery;
+  bat("batBp5s", bb ? bb.percent : null, bb ? " (" + fmtClock(bb.unix_ns) + ")" : "");
+  if (!bb) $("batBp5s").textContent = "– (read at the next BP measurement)";
+  setDot("ovDot-pm5", $("dot-pm5").className.replace("dot", "").trim());
+  text("ovPm5State", $("chip-pm5").textContent);
+  const st = pm5w.status || state.pm5.status;
+  if (st) {
+    text("ovPower", st.power_w === null || st.power_w === undefined ? null : st.power_w + " W");
+    text("ovPace", fmtPace(st.pace_s_per_500m));
+    text("ovSpm", st.cadence_spm);
+    text("ovDist", st.work_distance_m === null || st.work_distance_m === undefined ? null : Math.round(st.work_distance_m) + " m");
+    text("ovTime", st.work_time_s === null || st.work_time_s === undefined ? null : fmtPace(st.work_time_s));
+    text("ovDrag", st.drag_factor);
+  }
+  text("ovStrokes", state.pm5.strokes);
+  setDot("ovDot-seca", $("dot-seca").className.replace("dot", "").trim());
+  const ss = secaStatsLast;
+  if (ss) {
+    text("ovSecaRate", ss.rate_hz ? ss.rate_hz + " Hz" : null);
+    text("ovSecaDelivered", ss.delivered_hz ? ss.delivered_hz.toFixed(0) + " /s" : null);
+    text("ovSecaMissing", ss.missing_blocks);
+    $("ovSecaMissing").className = "v" + (ss.missing_blocks ? " warn" : "");
+    text("ovSecaBad", ss.malformed_rx + ss.decode_errors);
+    $("ovSecaBad").className = "v" + (ss.malformed_rx + ss.decode_errors ? " bad" : "");
+    text("ovSecaBattery", ss.battery_percent === null ? null : ss.battery_percent + "%");
+  }
+  $("ovSecaStart").disabled = $("secaStart").disabled;
+  $("ovSecaStop").disabled = $("secaStop").disabled;
+  setDot("ovDot-bp5s", $("dot-bp5s").className.replace("dot", "").trim());
+  const r = state.bp5s_last_reading;
+  text("ovBpReading", r ? r.systolic_mmhg + "/" + r.diastolic_mmhg : null);
+  text("ovBpPulse", r ? r.pulse_bpm + " bpm" : null);
+  const lastWave = bp.wave[bp.wave.length - 1];
+  text("ovBpCuff", lastWave && Date.now() - lastWave.unix_ns / 1e6 < 5000 ? lastWave.p + " mmHg" : null);
+  text("ovBpState", $("bpState").textContent);
+  $("ovBpMeasure").disabled = $("bpMeasure").disabled;
+  $("ovBpStop").disabled = $("bpStop").disabled;
+  const loop = state.bp_loop || {};
+  $("ovBpLoop").textContent = loop.running ? "Stop loop (" + loop.measurements_started + ")" : "Loop every 30 s";
+  $("ovBpLoop").className = loop.running ? "danger" : "";
+  // test strip
+  const run = state.test_run || {};
+  const badges = $("ovBadges");
+  if (run.checks && run.checks.length) {
+    badges.textContent = "";
+    for (const ch of run.checks) {
+      const b = document.createElement("span");
+      b.className = "badge st-" + ch.status;
+      b.textContent = ch.name + ": " + ch.status;
+      b.title = ch.detail;
+      badges.appendChild(b);
+    }
+  }
+  $("ovTestRun").disabled = $("testRun").disabled;
+  $("ovTestStop").style.display = $("testStop").style.display;
+  $("ovTestRun").textContent = $("testRun").textContent;
+  $("ovTestSummary").textContent = $("testSummary").textContent;
+  $("ovTestSummary").className = $("testSummary").className;
+}
+for (const [ov, real] of [["ovTestRun", "testRun"], ["ovTestStop", "testStop"], ["ovSecaStart", "secaStart"], ["ovSecaStop", "secaStop"], ["ovBpMeasure", "bpMeasure"], ["ovBpLoop", "bpLoop"], ["ovBpStop", "bpStop"]]) {
+  $(ov).addEventListener("click", () => $(real).click());
+}
+function drawOverview() {
+  if (activeTab !== "overview") return;
+  drawSweep($("ovH10"), [{ name: "H10 ECG (mV, 10 s)", buf: h10w.buf, pos: h10w.pos, n: H10_N }], 1.5);
+  drawSweep($("ovVerity"), [{ name: "Verity PPG (raw counts, autoscaled, 10 s)", buf: ppgw.buf, pos: ppgw.pos, n: PPG_N }], null);
+  drawForce($("ovPm5"));
+  const secaRows = ecg.n ? [[1, "II"], [6, "V1"], [10, "V5"]].map(([l, name]) => ({ name, buf: ecg.buf[l], pos: ecg.pos, n: ecg.n })) : [{ name: "II", n: 0 }, { name: "V1", n: 0 }, { name: "V5", n: 0 }];
+  drawSweep($("ovSeca"), secaRows, 1.5);
+  drawBpInto($("ovBpP"), $("ovBpU"));
+}
+
+// ---------- Verity ----------
+const V_N = { ppg: 550, acc: 520, gyro: 520 }; // 10 s at 55 / 52 / 52 Hz
+const V_CH = { ppg: ["PPG 1", "PPG 2", "PPG 3", "Ambient"], acc: ["X", "Y", "Z"], gyro: ["X", "Y", "Z"] };
+const vw = {};
+for (const k of Object.keys(V_N)) vw[k] = { pos: 0, bufs: V_CH[k].map(() => new Float32Array(V_N[k]).fill(NaN)) };
+function pushV(kind, rows) {
+  const w = vw[kind]; if (!w || !rows) return;
+  for (const r of rows) {
+    r.forEach((v, ch) => { if (w.bufs[ch]) w.bufs[ch][w.pos] = kind === "ppg" && ch < 3 ? -v : v; });
+    w.pos = (w.pos + 1) % V_N[kind];
+  }
+}
+const vPpi = [], vEvents = [];
+function addPpi(m) {
+  for (const it of m.items || []) vPpi.unshift({ t: m.unix_ns, ...it });
+  vPpi.length = Math.min(vPpi.length, 200);
+  const tb = $("vPpiRows"); tb.textContent = "";
+  for (const p of vPpi.slice(0, 100)) tb.appendChild(row([fmtClock(p.t), p.ppi_ms, p.hr_bpm, p.error_ms, p.skin_contact ? "yes" : "no", p.blocker ? "yes" : "no"]));
+}
+function addEvent(m) {
+  vEvents.unshift(m); vEvents.length = Math.min(vEvents.length, 60);
+  const tb = $("vEventRows"); tb.textContent = "";
+  for (const e of vEvents) tb.appendChild(row([fmtClock(e.unix_ns), e.event, e.detail]));
+}
+connect("/events/verity", (m) => {
+  if (m.type === "snapshot") {
+    for (const k of Object.keys(vw)) { vw[k].pos = 0; vw[k].bufs.forEach((b) => b.fill(NaN)); }
+    for (const r of m.recent || []) pushV(r.type, r.rows);
+    vPpi.length = 0; for (const p of m.ppi || []) addPpi(p);
+    vEvents.length = 0; for (const e of m.events || []) addEvent(e);
+  } else if (m.type === "ppi") addPpi(m);
+  else if (m.type === "event") addEvent(m);
+  else pushV(m.type, m.rows);
+});
+for (const b of document.querySelectorAll("button[data-proc]")) {
+  b.addEventListener("click", () => {
+    b.disabled = true;
+    post("/api/proc/" + b.dataset.proc + "/" + b.dataset.act).then(pollState).catch((e) => alertLine(e));
+  });
+}
+$("vStart").addEventListener("click", () => post("/api/proc/verity/start").then(pollState).catch((e) => alertLine(e)));
+$("vStop").addEventListener("click", () => post("/api/proc/verity/stop").then(pollState).catch((e) => alertLine(e)));
+$("vOfflineDl").addEventListener("click", () => {
+  $("vOfflineDl").disabled = true;
+  post("/api/verity-offline/download").then(pollState).catch((e) => { $("vOffline").textContent = String(e.message || e); $("vOffline").className = "bad"; });
+});
+function renderVerity() {
+  if (!state) return;
+  const vs = state.verity || {}, p = proc("verity");
+  setDot("vDot", $("dot-verity").className.replace("dot", "").trim());
+  text("vState", $("chip-verity").textContent);
+  text("vHr", vs.hr_bpm ? vs.hr_bpm + " bpm" : null);
+  text("vBattery", vs.battery_percent === null || vs.battery_percent === undefined ? null : vs.battery_percent + "%");
+  text("vClock", vs.clock_set_unix_ms ? fmtClock(vs.clock_set_unix_ms * 1e6) : "not confirmed");
+  const r = (x) => (x ? x.toFixed(1) : null);
+  text("vPpgRate", r(vs.ppg_packets_per_s)); text("vAccRate", r(vs.acc_packets_per_s));
+  text("vGyroRate", r(vs.gyro_packets_per_s)); text("vPpiRate", r(vs.ppi_packets_per_s));
+  text("vAge", fmtAge(vs.last_notification_age_ms));
+  $("vStart").disabled = !!(p && p.wanted); $("vStop").disabled = !(p && p.wanted);
+  const dl = proc("verity_offline");
+  const dlRunning = !!(dl && dl.phase === "running");
+  $("vOfflineDl").disabled = dlRunning || !!(p && p.wanted);
+  if (dlRunning) { text("vOffline", "Downloading sensor recordings… (log: Processes tab, verity_offline)"); $("vOffline").className = "dim"; }
+  else if (dl && dl.last_exit_ok === true) { text("vOffline", "Sensor recordings downloaded to data/verity_offline (see the verity_offline log)."); $("vOffline").className = "ok"; }
+  else if (dl && dl.last_exit_ok === false) { text("vOffline", "Download failed: see the verity_offline log in the Processes tab."); $("vOffline").className = "bad"; }
+}
+function drawVerity() {
+  if (activeTab !== "verity") return;
+  renderVerity();
+  for (const [id, kind] of [["vPpg", "ppg"], ["vAcc", "acc"], ["vGyro", "gyro"]]) {
+    const w = vw[kind];
+    drawSweep($(id), V_CH[kind].map((name, ch) => ({ name, buf: w.bufs[ch], pos: w.pos, n: V_N[kind] })), null);
+  }
+}
+
+function frame() { drawEcg(); drawBp(); drawOverview(); drawVerity(); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

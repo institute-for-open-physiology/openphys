@@ -25,6 +25,9 @@ use uuid::Uuid;
 
 pub const WAL_PARTICIPANT_ID: &str = "local";
 pub const H10_WAL_SOURCE: &str = "chest_h10";
+pub const VERITY_WAL_SOURCE: &str = "arm_verity";
+/// Verity offline-recording sessions (`verity-offline`): PS-FTP downloads and PMD control.
+pub const VERITY_OFFLINE_WAL_SOURCE: &str = "arm_verity_offline";
 const COLLECTOR_WRITER_ID: &str = "training_sensors collect";
 
 pub trait RecordSink {
@@ -467,10 +470,16 @@ pub struct CollectorSinks {
 }
 
 impl CollectorSinks {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(data_dir: &Path, target: &str) -> Result<Self> {
+        Self::new_for_source(data_dir, target, H10_WAL_SOURCE)
+    }
+
+    /// Same collector sinks for another Polar sensor's WAL source (e.g. the Verity Sense).
+    pub fn new_for_source(data_dir: &Path, target: &str, source: &str) -> Result<Self> {
         fs::create_dir_all(data_dir)
             .with_context(|| format!("create collector data dir {}", data_dir.display()))?;
-        let path_config = WalPathConfig::new(data_dir, WAL_PARTICIPANT_ID, H10_WAL_SOURCE)?;
+        let path_config = WalPathConfig::new(data_dir, WAL_PARTICIPANT_ID, source)?;
         let dir = path_config.source_dir();
         let started_at = Instant::now();
         let writer_epoch_id = Uuid::new_v4();
@@ -478,7 +487,7 @@ impl CollectorSinks {
         let physical_device_id = physical_device_id_from_target(target);
         let base_context = WalRecordContext::new(
             WAL_PARTICIPANT_ID,
-            H10_WAL_SOURCE,
+            source,
             COLLECTOR_WRITER_ID,
             writer_epoch_id,
             session_id,

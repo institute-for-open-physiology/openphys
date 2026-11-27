@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPhys Concept2 PM5</title>
+<style>
+:root { color-scheme: dark; --bg: #111; --panel: #1b1b1b; --line: #2c2c2c; --fg: #eee; --dim: #9a9a9a; --accent: #4fb3ff; --prev: #6b6b6b; --bad: #ff6b6b; --ok: #59d18b; }
+body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+header { display: flex; gap: 16px; align-items: baseline; padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+#link { font-size: 13px; color: var(--dim); }
+#link.bad { color: var(--bad); }
+#link.ok { color: var(--ok); }
+main { padding: 14px 18px; display: grid; gap: 14px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+.tile .label { font-size: 12px; color: var(--dim); }
+.tile .value { font-size: 26px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+.panel h2 { font-size: 13px; color: var(--dim); font-weight: 500; margin: 0 0 8px; }
+canvas { width: 100%; height: 280px; display: block; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+th { color: var(--dim); font-weight: 500; }
+#events li { font-size: 13px; color: var(--dim); }
+#events li.error { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Concept2 PM5</h1>
+  <span id="link">connecting…</span>
+</header>
+<main>
+  <section class="tiles">
+    <div class="tile"><div class="label">Power (W)</div><div class="value" id="power">–</div></div>
+    <div class="tile"><div class="label">Pace (/500 m)</div><div class="value" id="pace">–</div></div>
+    <div class="tile"><div class="label">Rate (spm)</div><div class="value" id="spm">–</div></div>
+    <div class="tile"><div class="label">Heart rate (bpm)</div><div class="value" id="hr">–</div></div>
+    <div class="tile"><div class="label">Distance (m)</div><div class="value" id="distance">–</div></div>
+    <div class="tile"><div class="label">Time</div><div class="value" id="elapsed">–</div></div>
+    <div class="tile"><div class="label">Drag factor</div><div class="value" id="drag">–</div></div>
+    <div class="tile"><div class="label">Strokes</div><div class="value" id="strokes">0</div></div>
+  </section>
+  <section class="panel">
+    <h2>Force curve: current drive (blue) and previous stroke (grey), raw PM units ≈ lbf, 64 Hz</h2>
+    <canvas id="curve" width="1200" height="280"></canvas>
+  </section>
+  <section class="panel">
+    <h2>Recent strokes</h2>
+    <table>
+      <thead><tr><th>#</th><th>Work (J)</th><th>Peak (lbf)</th><th>Avg (lbf)</th><th>Drive (s)</th><th>Recovery (s)</th><th>Length (m)</th><th>Power (W)</th><th>Rate</th><th>HR</th><th>Samples</th></tr></thead>
+      <tbody id="stroke-rows"></tbody>
+    </table>
+  </section>
+  <section class="panel">
+    <h2>Collector events</h2>
+    <ul id="events"></ul>
+  </section>
+</main>
+<script>
+"use strict";
+const STALE_AFTER_NS = 3e9;
+const state = { strokes: [], current: { index: null, samples: [] }, lastRecordNs: null, nowNs: null, count: 0 };
+
+function text(id, value) {
+  document.getElementById(id).textContent = value === null || value === undefined ? "–" : String(value);
+}
+
+function fmtTime(seconds) {
+  if (seconds === null || seconds === undefined) return "–";
+  const m = Math.floor(seconds / 60);
+  const s = seconds - m * 60;
+  return m + ":" + s.toFixed(1).padStart(4, "0");
+}
+
+function fmt(value, digits) {
+  return value === null || value === undefined ? "–" : Number(value).toFixed(digits);
+}
+
+function applyStatus(status) {
+  if (!status) return;
+  text("power", status.power_w);
+  text("pace", status.pace_s_per_500m ? fmtTime(status.pace_s_per_500m) : null);
+  text("spm", status.cadence_spm);
+  text("hr", status.heart_rate_bpm);
+  text("distance", status.work_distance_m === null || status.work_distance_m === undefined ? null : Math.round(status.work_distance_m));
+  text("elapsed", fmtTime(status.work_time_s));
+  text("drag", status.drag_factor);
+}
+
+function addStroke(stroke) {
+  state.strokes.push(stroke);
+  if (state.strokes.length > 300) state.strokes.shift();
+  state.count += 1;
+  text("strokes", state.count);
+  const body = document.getElementById("stroke-rows");
+  const row = document.createElement("tr");
+  const s = stroke.scalars || {};
+  const cells = [stroke.stroke_index, stroke.work_j, fmt(stroke.peak_force_lbf, 1), fmt(stroke.avg_force_lbf, 1),
+    fmt(stroke.drive_time_s, 2), fmt(stroke.recovery_time_s, 2), fmt(stroke.drive_length_m, 2),
+    s.power_w, s.cadence_spm, s.heart_rate_bpm, stroke.n_force_samples];
+  for (const cell of cells) {
+    const td = document.createElement("td");
+    td.textContent = cell === null || cell === undefined ? "–" : String(cell);
+    row.appendChild(td);
+  }
+  body.insertBefore(row, body.firstChild);
+  while (body.children.length > 30) body.removeChild(body.lastChild);
+  if (state.current.index === stroke.stroke_index) state.current = { index: null, samples: [] };
+}
+
+function addEvent(event) {
+  const list = document.getElementById("events");
+  const item = document.createElement("li");
+  if (event.severity === "error") item.className = "error";
+  const when = event.unix_ns ? new Date(event.unix_ns / 1e6).toLocaleTimeString() : "";
+  item.textContent = when + " " + event.event + (event.detail ? ": " + event.detail : "");
+  list.insertBefore(item, list.firstChild);
+  while (list.children.length > 20) list.removeChild(list.lastChild);
+}
+
+function drawCurve() {
+  const canvas = document.getElementById("curve");
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height, pad = 30;
+  ctx.clearRect(0, 0, w, h);
+  const prev = state.strokes.length ? state.strokes[state.strokes.length - 1].force_curve : [];
+  const cur = state.current.samples;
+  const maxLen = Math.max(64, prev.length, cur.length);
+  const maxVal = Math.max(150, ...prev, ...cur) * 1.1;
+  ctx.strokeStyle = "#2c2c2c";
+  ctx.fillStyle = "#9a9a9a";
+  ctx.font = "12px sans-serif";
+  for (let v = 0; v <= maxVal; v += 50) {
+    const y = h - pad - (v / maxVal) * (h - 2 * pad);
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - 10, y); ctx.stroke();
+    ctx.fillText(String(v), 2, y + 4);
+  }
+  const plot = (samples, color) => {
+    if (!samples.length) return;
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+    samples.forEach((v, i) => {
+      const x = pad + (i / (maxLen - 1)) * (w - pad - 10);
+      const y = h - pad - (v / maxVal) * (h - 2 * pad);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  };
+  plot(prev, "#6b6b6b");
+  plot(cur, "#4fb3ff");
+}
+
+function updateLink() {
+  const link = document.getElementById("link");
+  if (state.lastRecordNs === null || state.nowNs === null) {
+    link.textContent = "waiting for collect-pm5 data";
+    link.className = "";
+    return;
+  }
+  const age = state.nowNs - state.lastRecordNs;
+  if (age > STALE_AFTER_NS) {
+    link.textContent = "no data for " + Math.round(age / 1e9) + " s (collector stopped or PM5 asleep)";
+    link.className = "bad";
+  } else {
+    link.textContent = "live";
+    link.className = "ok";
+  }
+}
+
+function handle(message) {
+  switch (message.type) {
+    case "snapshot":
+      state.strokes = []; state.count = 0;
+      document.getElementById("stroke-rows").textContent = "";
+      document.getElementById("events").textContent = "";
+      (message.strokes || []).forEach(addStroke);
+      (message.events || []).forEach(addEvent);
+      applyStatus(message.status);
+      state.lastRecordNs = message.last_record_unix_ns;
+      state.nowNs = message.now_unix_ns;
+      break;
+    case "status": applyStatus(message); break;
+    case "force_batch":
+      if (state.current.index !== message.stroke_index) state.current = { index: message.stroke_index, samples: [] };
+      state.current.samples.push(...message.samples);
+      break;
+    case "stroke": addStroke(message); break;
+    case "event": addEvent(message); break;
+    case "record_time": state.lastRecordNs = message.unix_ns; state.nowNs = Date.now() * 1e6; break;
+    case "heartbeat": state.nowNs = message.now_unix_ns; if (message.last_record_unix_ns) state.lastRecordNs = message.last_record_unix_ns; break;
+    case "lagged": source.close(); connect(); return;
+    default: break;
+  }
+  drawCurve();
+  updateLink();
+}
+
+let source = null;
+function connect() {
+  source = new EventSource("/events");
+  source.onmessage = (event) => {
+    try { handle(JSON.parse(event.data)); } catch (err) { console.error("bad message", err); }
+  };
+  source.onerror = () => {
+    const link = document.getElementById("link");
+    link.textContent = "dashboard connection lost; retrying";
+    link.className = "bad";
+  };
+}
+connect();
+drawCurve();
+</script>
+</body>
+</html>
