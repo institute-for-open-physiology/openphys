@@ -691,6 +691,9 @@ fn route_replay_record(
                 &payload,
                 &body.reason,
             )?;
+            if body.characteristic_uuid.eq_ignore_ascii_case(PMD_CONTROL_UUID) {
+                parser.note_control_write(&payload);
+            }
         }
         WalBody::CollectorEvent(body) => {
             let detail = if body.fields.is_empty() {
@@ -912,6 +915,22 @@ fn route_replay_record(
                 body.sensor_accuracy,
                 body.sensor_timestamp_ns,
                 body.sampling_mode
+            ),
+        )?,
+        WalBody::UsbHidTransaction(body) => sink.event(
+            "usb_hid_transaction",
+            &format!(
+                "operation_id={} tick_seq={} command={} report_id={} status={} \
+                 request_len={} response_len={} response_read_len={} suppressed_identical_before={}",
+                body.operation_id,
+                body.tick_seq,
+                body.command,
+                body.report_id,
+                body.response_status,
+                body.request_len,
+                body.response_len,
+                body.response_read_len,
+                body.suppressed_identical_before
             ),
         )?,
     }
@@ -1264,6 +1283,61 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(timing_measurements, vec!["ECG", "ACC"]);
+    }
+
+    #[test]
+    fn replay_times_acc_at_the_rate_requested_by_the_logged_start_command() {
+        use crate::config::VERITY_ACC_START_CMD;
+        use crate::wal::GattWriteRequestBody;
+        let dir = TestDir::new("verity_acc_rate");
+        let period = 1_000_000_000u64 / 52;
+        let first_ts = 10_000_000_000u64;
+        let second_ts = first_ts + 75 * period;
+        let samples = vec![0u8; 75 * 6];
+        write_closed_segment(
+            dir.path(),
+            START_NS,
+            vec![
+                record_with_body(
+                    1,
+                    START_NS + 1_000_000,
+                    WalBody::GattWriteRequest(
+                        GattWriteRequestBody::from_payload(
+                            uuid(0x7100_0000),
+                            PMD_CONTROL_UUID,
+                            "with_response",
+                            "pmd_acc_command",
+                            VERITY_ACC_START_CMD,
+                        )
+                        .expect("write body"),
+                    ),
+                ),
+                pmd_record(
+                    2,
+                    &pmd_frame(ACC_MEASUREMENT_TYPE, first_ts, 1, false, &samples),
+                    START_NS + 2_000_000,
+                ),
+                pmd_record(
+                    3,
+                    &pmd_frame(ACC_MEASUREMENT_TYPE, second_ts, 1, false, &samples),
+                    START_NS + 3_000_000,
+                ),
+            ],
+        );
+        let (_summary, events) = replay_events(dir.path(), false);
+        let timestamps = events
+            .iter()
+            .filter_map(|event| match event {
+                ReplayJsonEvent::Acc { device_ts_ns, .. } => Some(*device_ts_ns),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(timestamps.len(), 150);
+        // 74 periods of 1/52 s before the frame timestamp (the last sample).
+        assert_eq!(timestamps[0], first_ts - 1_423_076_923);
+        for pair in timestamps.windows(2) {
+            assert!((pair[1] - pair[0]).abs_diff(period) <= 1, "{pair:?}");
+        }
     }
 
     #[test]

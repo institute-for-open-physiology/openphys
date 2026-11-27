@@ -1,5 +1,8 @@
+use crate::archive_devices::{self, Bp5sOutput};
+use crate::bp5s::derive::Bp5sDeriver;
 use crate::config::{BATTERY_LEVEL_UUID, HR_MEASUREMENT_UUID, PMD_CONTROL_UUID, PMD_DATA_UUID};
 use crate::hr::{HrData, handle_hr};
+use crate::pm5::derive::{Pm5Deriver, Pm5TransactionRef};
 use crate::pmd::{PmdParser, measurement_name};
 use crate::process_lock::ArchiverProcessLock;
 use crate::records::{
@@ -92,10 +95,16 @@ fn record_batch_for_stream(stream: RecordStream, records: &[SensorRecord]) -> Re
         RecordStream::Events => event_batch(records),
         RecordStream::PmdTiming => pmd_timing_batch(records),
         RecordStream::RawGatt => raw_gatt_batch(records),
+        RecordStream::RawUsb => archive_devices::raw_usb_batch(records),
+        RecordStream::Pm5Force => archive_devices::pm5_force_batch(records),
+        RecordStream::Pm5Stroke => archive_devices::pm5_stroke_batch(records),
+        RecordStream::Pm5Status => archive_devices::pm5_status_batch(records),
+        RecordStream::BpReading => archive_devices::bp_reading_batch(records),
+        RecordStream::BpWave => archive_devices::bp_wave_batch(records),
     }
 }
 
-fn common_schema_fields() -> Vec<Field> {
+pub(crate) fn common_schema_fields() -> Vec<Field> {
     vec![
         Field::new("schema_version", DataType::UInt16, false),
         Field::new("sensor_id", DataType::Utf8, false),
@@ -106,7 +115,7 @@ fn common_schema_fields() -> Vec<Field> {
     ]
 }
 
-fn common_arrays(records: &[SensorRecord]) -> Vec<ArrayRef> {
+pub(crate) fn common_arrays(records: &[SensorRecord]) -> Vec<ArrayRef> {
     vec![
         Arc::new(UInt16Array::from_iter_values(
             records.iter().map(|r| r.schema_version()),
@@ -135,7 +144,7 @@ fn ns_to_i64(value: u128) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
-fn schema(fields: Vec<Field>) -> Arc<Schema> {
+pub(crate) fn schema(fields: Vec<Field>) -> Arc<Schema> {
     Arc::new(Schema::new(fields))
 }
 
@@ -767,11 +776,20 @@ fn parse_wal_to_sensor_records(read: &WalReadResult) -> Result<Vec<SensorRecord>
     let mut parser = PmdParser::new();
     let mut collector = WalTypedRecordCollector::default();
     let mut connection_ids = ConnectionIdMapper::default();
+    let mut pm5 = Pm5Deriver::new();
+    let mut bp5s = Bp5sDeriver::new();
 
     for frame in &read.records {
         for record in crate::wal::logical_wal_records(&frame.record) {
             collector.set_meta(record_meta_from_wal(record, &mut connection_ids)?);
-            if let Err(error) = route_wal_record(record, &mut parser, &mut collector) {
+            let routed = match &record.body {
+                WalBody::UsbHidTransaction(body) => {
+                    route_pm5_transaction(record, body, &mut pm5, &mut collector)
+                }
+                _ => route_wal_record(record, &mut parser, &mut collector)
+                    .and_then(|()| route_bp5s_notification(record, &mut bp5s, &mut collector)),
+            };
+            if let Err(error) = routed {
                 let detail = format!(
                     "quarantined {} record {}: {error:#}",
                     record.kind.as_str(),
@@ -796,8 +814,94 @@ fn parse_wal_to_sensor_records(read: &WalReadResult) -> Result<Vec<SensorRecord>
             }
         }
     }
+    let mut rows = Vec::new();
+    pm5.finish(&mut rows);
+    for row in rows {
+        let record = archive_devices::pm5_record(&collector.current_meta, row);
+        collector.records.push(record);
+    }
 
     Ok(collector.records)
+}
+
+fn route_pm5_transaction(
+    record: &WalRecord,
+    body: &crate::wal::UsbHidTransactionBody,
+    pm5: &mut Pm5Deriver,
+    collector: &mut WalTypedRecordCollector,
+) -> Result<()> {
+    let raw = archive_devices::raw_usb_record(&collector.current_meta, body)?;
+    collector.records.push(raw);
+    let mut rows = Vec::new();
+    pm5.push(
+        Pm5TransactionRef {
+            collector_unix_ns: record.collector_unix_ns,
+            collector_monotonic_ns: record.collector_monotonic_ns,
+            body,
+        },
+        &mut rows,
+    )?;
+    for row in rows {
+        let derived = archive_devices::pm5_record(&collector.current_meta, row);
+        collector.records.push(derived);
+    }
+    Ok(())
+}
+
+fn route_bp5s_notification(
+    record: &WalRecord,
+    bp5s: &mut Bp5sDeriver,
+    collector: &mut WalTypedRecordCollector,
+) -> Result<()> {
+    let WalBody::GattNotification(body) = &record.body else {
+        return Ok(());
+    };
+    if !body
+        .characteristic_uuid
+        .eq_ignore_ascii_case(crate::bp5s::protocol::NOTIFY_UUID)
+    {
+        return Ok(());
+    }
+    let payload = decode_payload_b64(&body.payload_b64, body.payload_len, "gatt_notification")?;
+    let mut rows = Vec::new();
+    bp5s.notification(
+        record.collector_unix_ns,
+        &body.characteristic_uuid,
+        &payload,
+        &mut rows,
+    );
+    for row in rows {
+        match archive_devices::bp5s_output(&collector.current_meta, row) {
+            Bp5sOutput::Record(derived) => collector.records.push(derived),
+            Bp5sOutput::Battery { unix_ns, percent } => {
+                collector.battery(u128::try_from(unix_ns).unwrap_or(0), percent, "bp5s")?
+            }
+            Bp5sOutput::Event {
+                unix_ns,
+                event,
+                detail,
+            } => {
+                let severity = if event.contains("error")
+                    || event.contains("gap")
+                    || event.contains("bad")
+                    || event.contains("failed")
+                    || event.contains("unknown")
+                {
+                    "warning"
+                } else {
+                    "info"
+                };
+                collector.push_structured_event(
+                    u128::try_from(unix_ns).unwrap_or(0),
+                    &event,
+                    severity,
+                    &detail,
+                    "{}",
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn record_meta_from_wal(
@@ -880,6 +984,12 @@ fn route_wal_record(
                 &payload,
                 &format!("write_type={} reason={}", body.write_type, body.reason),
             )?;
+            if body
+                .characteristic_uuid
+                .eq_ignore_ascii_case(PMD_CONTROL_UUID)
+            {
+                parser.note_control_write(&payload);
+            }
         }
         WalBody::CollectorEvent(body) => {
             let detail = if body.fields.is_empty() {

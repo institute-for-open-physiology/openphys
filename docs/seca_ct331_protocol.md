@@ -68,6 +68,13 @@ stall did not recur, but the recording was **not gap-free**. Preserve and displa
 these gaps; repeatability and other rates remain acceptance work. Detailed evidence
 and cleanup ownership are in `seca_android_bluetooth_keepalive_20261021.md`.
 
+**macOS (`scripts/seca_bt_capture.py`): periodic keepalive off by default.** On the macOS RFCOMM
+bridge each `R` sent while streaming cost one 32-sample group about one time in four (421 of
+1,839 queries over a 62 min 2 kHz capture), and A/B captures without it at 2 and 4 kHz showed no
+stalls. The capture now sends one `R` only when a stream stall starts (no data for 5 s);
+`--keepalive-s 2` restores the periodic query. The Android collector keeps its keepalive until
+the stall is retested there.
+
 Read-only follow-up found no established ct331 serial baud ceiling. The DLL's
 230,400-baud literal belongs to `CSioThreadWorker::openSio` (RVA `0x63e80`,
 literal at `0x63fb4`, `setBaudRate` call at `0x63fc3`) in the separate Guard

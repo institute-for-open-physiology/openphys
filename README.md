@@ -27,7 +27,7 @@ Do not rely on OpenPhys for medical or diagnostic purposes.
 
 # Data sharing
 
-When gathering data with OpenPhys you can opt into pseudonymous sharing of your data with the Institute for Open Physiology and the broader research community.
+OpenPhys is designed so that you can opt into pseudonymous sharing of your data with the Institute for Open Physiology and the broader research community. That opt-in is not implemented yet. Today, recordings made with the Mac tools stay on your Mac, and the phone apps upload to the server they are connected to (by default the OpenPhys pilot server; see [TECHNICAL.md](TECHNICAL.md) to run your own).
 
 # Example capabilities
 
@@ -78,10 +78,20 @@ Currently supported sensors are:
 - Polar H10, a consumer chest-strap with single-lead ECG + three-axis accelerometer capability; retail price of $89.95 USD. This is the best sensor to buy to start playing with OpenPhys.
 - iHealth Neo BP5S, a wireless blood pressure monitor. Please note that while BP5S is not rated for continuous/ambulatory blood pressure measurement (please see section "What OpenPhys is not"), the project uses it in this capacity for research purposes; retail price of $79.99 USD.
 - Seca CT 331 (which also retails as custo cardio 300 BT). A more serious, high frequency 12-lead ECG sensor. It's expensive to buy (~2000 GBP/ 2200 EUR), it might be easier to borrow from somebody for a few weeks to play with.
-- Concept 2 rowing ergometer ~$990 USD (PM5 monitor is the version supported).
-- Android and Apple smartphones for GPS + microphone + data collection capabilities. Location data is not shared for research purposes (we only share data on speed, which is derived from location data but in principle should not allow for de-anonymisation of participant's location). Microphone data is only collected following explicit user action (e.g. to record the sound of the heartbeat).
+- Concept 2 rowing ergometer ~$990 USD (PM5 monitor is the version supported), connected over USB. OpenPhys records the whole force curve of every stroke at 64 Hz, the PM's per-stroke statistics (work, peak/average force, drive and recovery time, drive length) and power, stroke rate, heart rate, drag factor, time and distance once a second. See [docs/concept2_pm5.md](docs/concept2_pm5.md).
+- Android and Apple smartphones as data collectors. The Android app also records GPS (opt-in, off by default). Location data is not shared for research purposes (we only share data on speed, which is derived from location data but in principle should not allow for de-anonymisation of participant's location). Microphone recording (e.g. the sound of the heartbeat, only after explicit user action) is planned but not implemented yet.
 
-Our technical roadmap includes a list of other sensors we would like to support.
+Where each sensor can be recorded today:
+
+| Sensor | macOS (`training_sensors` CLI) | Android app | iOS app |
+|---|---|---|---|
+| Polar H10 | yes (`collect`, live dashboard) | yes | yes |
+| seca CT331 | yes (USB capture tools, [macOS recorder](macos/README.md)) | yes (Bluetooth) | no |
+| iHealth BP5S | yes (`bp5s`, see [docs/ihealth_bp5s.md](docs/ihealth_bp5s.md)) | no | no |
+| Concept 2 PM5 | yes (`collect-pm5`, `live-pm5`) | no | no |
+| Phone GPS | n/a | yes | no |
+
+We would like to support more sensors; suggestions are welcome as GitHub issues.
 
 # Polar H10
 
@@ -127,7 +137,51 @@ The project also aims to be able to measure left ventricular ejection time acros
 
 # How to use OpenPhys
 
-TODO write that. In the meantime, see [TECHNICAL.md](TECHNICAL.md) for building and running the collector, cloud service and apps.
+## On a Mac, with the local dashboard
+
+Everything below runs locally; nothing is uploaded. You need Rust (`brew install rust` or
+[rustup](https://rustup.rs)) and Bluetooth permission for your terminal (macOS asks on first use).
+
+```bash
+git clone https://github.com/institute-for-open-physiology/openphys.git && cd openphys
+cargo build
+
+# 1. Find your Polar H10 (wear it, moisten the electrodes) and note its ID, e.g. "Polar H10 A1B2C3D4".
+cargo run -- scan --seconds 12
+
+# 2. Record, serve the live dashboard and archive in the background, then open the dashboard.
+scripts/start_services.sh --target A1B2C3D4 --open-dashboard   # http://127.0.0.1:8000
+scripts/stop_services.sh                                       # stop; runs a final archive pass
+```
+
+The dashboard shows the live ECG, heart rate and R-R intervals, accelerometer, signal quality,
+battery and recent events, and lets you add markers. Raw data is written to `data/wal/` and
+converted to Parquet under `data/archive/parquet/` (one directory per stream: `ecg`, `acc`, `hr`,
+`rr`, ...), which you can read with pandas, polars or DuckDB.
+
+### All devices at once: the studio
+
+```bash
+scripts/studio.sh          # builds, starts every collector, opens http://127.0.0.1:8780
+```
+
+One page for the Polar H10, Concept 2 PM5, seca CT331 (USB) and iHealth BP5S: the H10 dashboard,
+the PM5 force curve, strokes and status, the seca's live 12-lead ECG with block-counter, frame and
+lead-off statistics, and the BP5S cuff pressure, pulse channel, readings and raw frames (one
+reading or a 30 s loop), plus protocol phase markers with a timer and a **test run** button that
+checks every device before you start. Ctrl-C stops every collector cleanly. Details in
+[TECHNICAL.md](TECHNICAL.md#studio-all-devices-in-one-app).
+
+Other sensors on the Mac, one at a time:
+
+```bash
+cargo run -- collect-pm5          # Concept 2 PM5 over USB; live view: cargo run -- live-pm5 (port 8001)
+cargo run -- bp5s measure         # iHealth BP5S: one blood-pressure reading (inflates the cuff)
+cargo run -- archive              # convert all closed recordings to Parquet
+```
+
+`data/` is git-ignored and holds personal health data: keep it private. For the seca CT331, the
+phone apps, the cloud service and all options, see [TECHNICAL.md](TECHNICAL.md).
 
 # How to install the Android and iOS apps
 

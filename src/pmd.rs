@@ -2,10 +2,18 @@ use crate::config::{ACC_MEASUREMENT_TYPE, ECG_MEASUREMENT_TYPE};
 use crate::records::PmdFrameTiming;
 use crate::sink::RecordSink;
 use anyhow::{Result, anyhow};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 const TIMESTAMP_SMEAR_GAP_THRESHOLD_NS: f64 = 250_000_000.0;
 const MAX_H10_LOCAL_EPOCH_NS: u64 = 150 * 366 * 24 * 60 * 60 * 1_000_000_000;
+/// PMD control-point op code that starts a measurement: `0x02 <type> <settings>`.
+const PMD_OP_START_MEASUREMENT: u8 = 0x02;
+/// Per-sample periods measured between consecutive frames, kept per stream. Their median is the
+/// observed sample period: it follows the device's own clock (a Verity Sense "52 Hz" ACC stream
+/// runs at ~53.8 Hz) and survives the occasional gap or reconnect in the window.
+const OBSERVED_PERIOD_WINDOW: usize = 16;
+/// Observations needed before the observed period takes precedence over a requested rate.
+const OBSERVED_PERIOD_MIN_SAMPLES: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PmdControlResponse {
@@ -40,7 +48,11 @@ struct ObservedPmdFrame {
 pub struct PmdParser {
     previous_ts: HashMap<(u8, u8), u64>,
     previous_collector_ns: HashMap<(u8, u8), u128>,
+    /// Fallback sample rates: H10 defaults, updated from settings responses.
     sample_rates: HashMap<u8, u32>,
+    /// Sample rates requested by the start commands written to the PMD control point.
+    requested_rates: HashMap<u8, u32>,
+    observed_periods_ns: HashMap<(u8, u8), VecDeque<f64>>,
     factors: HashMap<u8, f32>,
 }
 
@@ -56,8 +68,91 @@ impl PmdParser {
             previous_ts: HashMap::new(),
             previous_collector_ns: HashMap::new(),
             sample_rates,
+            requested_rates: HashMap::new(),
+            observed_periods_ns: HashMap::new(),
             factors,
         }
+    }
+
+    /// Learn the sample rate requested by a PMD start command (`0x02 <type> <settings>`). Devices
+    /// do not echo it in the start response and the fallback rates are the H10's, so without this
+    /// the Verity Sense's 52 Hz ACC was timestamped as 200 Hz. Feed every write to the PMD control
+    /// point here, live or replayed from the WAL; other commands are ignored.
+    pub fn note_control_write(&mut self, data: &[u8]) {
+        if data.len() < 2 || data[0] != PMD_OP_START_MEASUREMENT {
+            return;
+        }
+        // Offline (on-sensor) recordings, bit 7 set, never arrive as online frames.
+        if data[1] & 0x80 != 0 {
+            return;
+        }
+        let measurement_type = data[1];
+        let requested = parse_pmd_settings(&data[2..])
+            .ok()
+            .and_then(|settings| {
+                settings
+                    .into_iter()
+                    .find(|(setting_type, _)| *setting_type == 0)
+                    .and_then(|(_, values)| values.first().copied())
+            })
+            .filter(|rate| *rate > 0);
+        match requested {
+            Some(rate) => {
+                self.requested_rates.insert(measurement_type, rate);
+            }
+            None => {
+                self.requested_rates.remove(&measurement_type);
+            }
+        }
+        // A (re)started stream may run at a different rate: drop observations of the old one.
+        self.observed_periods_ns
+            .retain(|(kind, _), _| *kind != measurement_type);
+    }
+
+    /// Nominal sample period for a stream: the observed period once it has enough observations,
+    /// else the rate requested in its start command, else any observation, else the fallback.
+    fn nominal_period_ns(&self, measurement_type: u8, frame_type: u8) -> f64 {
+        let observed = self
+            .observed_periods_ns
+            .get(&(measurement_type, frame_type))
+            .filter(|periods| !periods.is_empty());
+        let requested = self
+            .requested_rates
+            .get(&measurement_type)
+            .map(|rate| 1_000_000_000.0 / f64::from(*rate));
+        match (observed, requested) {
+            (Some(periods), _) if periods.len() >= OBSERVED_PERIOD_MIN_SAMPLES => median(periods),
+            (_, Some(period)) => period,
+            (Some(periods), None) => median(periods),
+            (None, None) => {
+                let rate = *self.sample_rates.get(&measurement_type).unwrap_or(&1);
+                1_000_000_000.0 / f64::from(rate.max(1))
+            }
+        }
+    }
+
+    /// Record a decoded frame: its per-sample period since the previous frame of the stream, and
+    /// its timestamp as the start of the next frame.
+    fn finish_frame(
+        &mut self,
+        measurement_type: u8,
+        frame_type: u8,
+        frame_ts: u64,
+        sample_count: usize,
+    ) {
+        let key = (measurement_type, frame_type);
+        if let Some(prev) = self.previous_ts.get(&key).copied()
+            && prev > 0
+            && frame_ts > prev
+            && sample_count > 0
+        {
+            let periods = self.observed_periods_ns.entry(key).or_default();
+            if periods.len() == OBSERVED_PERIOD_WINDOW {
+                periods.pop_front();
+            }
+            periods.push_back((frame_ts - prev) as f64 / sample_count as f64);
+        }
+        self.previous_ts.insert(key, frame_ts);
     }
 
     pub fn handle_control(
@@ -220,8 +315,7 @@ impl PmdParser {
             let microvolts = sign_extend_le(chunk);
             writers.ecg(collector_ns, timestamps[i], i, microvolts)?;
         }
-        self.previous_ts
-            .insert((ECG_MEASUREMENT_TYPE, frame_type), frame_ts);
+        self.finish_frame(ECG_MEASUREMENT_TYPE, frame_type, frame_ts, sample_count);
         Ok(())
     }
 
@@ -294,8 +388,7 @@ impl PmdParser {
             }
             writers.acc(collector_ns, timestamps[i], i, x, y, z)?;
         }
-        self.previous_ts
-            .insert((ACC_MEASUREMENT_TYPE, frame_type), frame_ts);
+        self.finish_frame(ACC_MEASUREMENT_TYPE, frame_type, frame_ts, sample_count);
         Ok(())
     }
 
@@ -316,8 +409,9 @@ impl PmdParser {
                 None
             }
         });
-        let sample_rate = *self.sample_rates.get(&frame.measurement_type).unwrap_or(&1) as f64;
-        let expected_frame_delta_ms = frame.sample_count as f64 * 1000.0 / sample_rate;
+        let expected_frame_delta_ms = frame.sample_count as f64
+            * self.nominal_period_ns(frame.measurement_type, frame.frame_type)
+            / 1_000_000.0;
         let gap_ms = device_delta_ms.map(|actual| actual - expected_frame_delta_ms);
         writers.pmd_timing(&PmdFrameTiming {
             collector_ns: frame.collector_ns,
@@ -347,8 +441,7 @@ impl PmdParser {
             .previous_ts
             .get(&(measurement_type, frame_type))
             .unwrap_or(&0);
-        let sample_rate = *self.sample_rates.get(&measurement_type).unwrap_or(&1) as f64;
-        let nominal_delta = 1_000_000_000.0 / sample_rate;
+        let nominal_delta = self.nominal_period_ns(measurement_type, frame_type);
         let expected_frame_delta = nominal_delta * sample_count as f64;
         let continuous_delta = if prev > 0 && prev < frame_ts {
             let actual_delta = (frame_ts - prev) as f64;
@@ -381,6 +474,17 @@ impl PmdParser {
 impl Default for PmdParser {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+fn median(values: &VecDeque<f64>) -> f64 {
+    let mut sorted: Vec<f64> = values.iter().copied().collect();
+    sorted.sort_by(f64::total_cmp);
+    let mid = sorted.len() / 2;
+    if sorted.len().is_multiple_of(2) {
+        (sorted[mid - 1] + sorted[mid]) / 2.0
+    } else {
+        sorted[mid]
     }
 }
 
@@ -1033,6 +1137,163 @@ mod tests {
                 .contains("10,\"ECG\",0,0,false,1000000000,0,1,,")
         );
         fs::remove_dir_all(base).ok();
+    }
+
+    /// Raw (uncompressed) 16-bit ACC frame (type 1) with `count` zero samples.
+    fn raw_acc_frame(frame_ts: u64, count: usize) -> Vec<u8> {
+        frame(
+            ACC_MEASUREMENT_TYPE,
+            frame_ts,
+            1,
+            false,
+            &vec![0u8; count * 6],
+        )
+    }
+
+    fn acc_device_timestamps(writers: &mut CsvWriters) -> Vec<u64> {
+        writers.flush_all().expect("flush");
+        read(&writers.dir.join("acc.csv"))
+            .lines()
+            .skip(1)
+            .map(|line| {
+                line.split(',')
+                    .nth(1)
+                    .expect("device_ts")
+                    .parse()
+                    .expect("u64")
+            })
+            .collect()
+    }
+
+    fn spacings(timestamps: &[u64]) -> Vec<i64> {
+        timestamps
+            .windows(2)
+            .map(|pair| pair[1] as i64 - pair[0] as i64)
+            .collect()
+    }
+
+    #[test]
+    fn start_command_sample_rate_times_verity_acc_at_52_hz() {
+        use crate::config::VERITY_ACC_START_CMD;
+        let (base, mut writers) = writers("verity_acc_rate");
+        let mut parser = PmdParser::new();
+        parser.note_control_write(VERITY_ACC_START_CMD);
+        assert_eq!(parser.requested_rates[&ACC_MEASUREMENT_TYPE], 52);
+        // An offline (on-sensor) start, type byte 0x82, must not touch the online stream state.
+        let mut offline = VERITY_ACC_START_CMD.to_vec();
+        offline[1] |= 0x80;
+        offline[4] = 0x0d; // 13 Hz
+        parser.note_control_write(&offline);
+        assert_eq!(parser.requested_rates.len(), 1);
+        assert_eq!(parser.requested_rates[&ACC_MEASUREMENT_TYPE], 52);
+        let period: f64 = 1_000_000_000.0 / 52.0;
+        let first_ts = 10_000_000_000u64;
+        let second_ts = first_ts + (75.0 * period).round() as u64;
+        parser
+            .handle_pmd_data(1, &raw_acc_frame(first_ts, 75), &mut writers)
+            .expect("first frame");
+        parser
+            .handle_pmd_data(2, &raw_acc_frame(second_ts, 75), &mut writers)
+            .expect("second frame");
+        let timestamps = acc_device_timestamps(&mut writers);
+        assert_eq!(timestamps.len(), 150);
+        assert_eq!(timestamps[74], first_ts);
+        assert_eq!(timestamps[149], second_ts);
+        // Before the fix the 200 Hz H10 default packed each frame into 5 ms steps and left a
+        // ~1 s hole between frames.
+        for step in spacings(&timestamps) {
+            assert!((step - period.round() as i64).abs() <= 1, "step {step}");
+        }
+        let timing = read(&writers.dir.join("pmd_timing.csv"));
+        assert!(timing.contains(",1442.308,"), "{timing}");
+        fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn observed_period_times_streams_whose_start_command_is_in_an_earlier_segment() {
+        // A rotated WAL segment has no start command, and the fallback rate (200 Hz) is wrong
+        // for a Verity. The period observed between frames takes over from the third frame.
+        let (base, mut writers) = writers("observed_rate");
+        let mut parser = PmdParser::new();
+        let period = 18_600_000u64; // ~53.8 Hz, the Verity's "52 Hz" on its own clock
+        let frame_ts: Vec<u64> = (1..=6).map(|i| 10_000_000_000 + i * 75 * period).collect();
+        for (i, ts) in frame_ts.iter().enumerate() {
+            parser
+                .handle_pmd_data(i as u128, &raw_acc_frame(*ts, 75), &mut writers)
+                .expect("frame");
+        }
+        let timestamps = acc_device_timestamps(&mut writers);
+        assert_eq!(timestamps.len(), 6 * 75);
+        for step in &spacings(&timestamps)[2 * 75..] {
+            assert_eq!(*step, period as i64);
+        }
+        assert_eq!(
+            parser.nominal_period_ns(ACC_MEASUREMENT_TYPE, 1),
+            period as f64
+        );
+
+        // A later reconnect gap is still not smeared: the frame keeps the observed spacing.
+        let after_gap = frame_ts[5] + 10_000_000_000;
+        parser
+            .handle_pmd_data(9, &raw_acc_frame(after_gap, 75), &mut writers)
+            .expect("frame after gap");
+        let timestamps = acc_device_timestamps(&mut writers);
+        let tail = &timestamps[timestamps.len() - 75..];
+        assert_eq!(tail[0], after_gap - 74 * period);
+        fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn observed_period_outranks_requested_rate_once_established() {
+        use crate::config::VERITY_ACC_START_CMD;
+        let mut parser = PmdParser::new();
+        parser.note_control_write(VERITY_ACC_START_CMD);
+        let requested = 1_000_000_000.0 / 52.0;
+        assert_eq!(parser.nominal_period_ns(ACC_MEASUREMENT_TYPE, 1), requested);
+        for (i, ts) in [1_000u64, 1_186, 1_372, 1_558].iter().enumerate() {
+            parser.finish_frame(ACC_MEASUREMENT_TYPE, 1, ts * 1_000_000, 10);
+            let expected = match i {
+                // One or two observations do not outrank the requested rate.
+                0..=2 => requested,
+                _ => 18_600_000.0,
+            };
+            assert_eq!(parser.nominal_period_ns(ACC_MEASUREMENT_TYPE, 1), expected);
+        }
+        // Restarting the stream forgets the old observations.
+        parser.note_control_write(VERITY_ACC_START_CMD);
+        assert_eq!(parser.nominal_period_ns(ACC_MEASUREMENT_TYPE, 1), requested);
+    }
+
+    #[test]
+    fn control_writes_other_than_start_with_a_rate_leave_rates_alone() {
+        use crate::config::{ACC_START_CMD, ACC_STOP_CMD, VERITY_PPI_START_CMD};
+        let mut parser = PmdParser::new();
+        parser.note_control_write(ACC_START_CMD);
+        assert_eq!(parser.requested_rates[&ACC_MEASUREMENT_TYPE], 200);
+        for ignored in [ACC_STOP_CMD, &[][..], &[0x02][..], &[0x01, 0x02][..]] {
+            parser.note_control_write(ignored);
+            assert_eq!(parser.requested_rates[&ACC_MEASUREMENT_TYPE], 200);
+        }
+        // A start command without a sample-rate setting (PPI) records no rate.
+        parser.note_control_write(VERITY_PPI_START_CMD);
+        assert!(!parser.requested_rates.contains_key(&3));
+        // Truncated settings and a zero rate are ignored, falling back to the defaults.
+        parser.note_control_write(&[0x02, ACC_MEASUREMENT_TYPE, 0x00, 0x01, 0x34]);
+        assert!(!parser.requested_rates.contains_key(&ACC_MEASUREMENT_TYPE));
+        parser.note_control_write(&[0x02, ACC_MEASUREMENT_TYPE, 0x00, 0x01, 0x00, 0x00]);
+        assert!(!parser.requested_rates.contains_key(&ACC_MEASUREMENT_TYPE));
+        assert_eq!(
+            parser.nominal_period_ns(ACC_MEASUREMENT_TYPE, 0),
+            5_000_000.0
+        );
+        // Unknown types with no fallback still yield a finite period.
+        assert_eq!(parser.nominal_period_ns(0x3f, 0), 1_000_000_000.0);
+    }
+
+    #[test]
+    fn median_handles_odd_and_even_windows() {
+        assert_eq!(median(&VecDeque::from(vec![3.0, 1.0, 2.0])), 2.0);
+        assert_eq!(median(&VecDeque::from(vec![4.0, 1.0, 3.0, 2.0])), 2.5);
     }
 
     #[test]

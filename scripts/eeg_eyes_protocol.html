@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EEG eyes open / closed · seca CT331</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ec; --dim:#8a92a3; --open:#f2a93b; --closed:#8b6cff; --blink:#3cc6b4; --brk:#596173; --bad:#ff5d5d; --ok:#4fd27a; --warn:#ffc04d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; gap:16px; align-items:center; padding:8px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:15px; margin:0 12px 0 0; }
+  .pill { padding:2px 8px; border-radius:10px; background:var(--panel); border:1px solid var(--line); font-size:12px; color:var(--dim); }
+  .pill b { color:var(--text); font-weight:600; }
+  .pill.bad b { color:var(--bad); } .pill.ok b { color:var(--ok); } .pill.warn b { color:var(--warn); }
+  main { display:grid; grid-template-columns: 360px 1fr; gap:10px; padding:10px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:10px; }
+  .panel h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 8px; font-weight:600; }
+  button, select, input { font:inherit; color:var(--text); background:#222733; border:1px solid #333a49; border-radius:6px; padding:5px 9px; }
+  button { cursor:pointer; } button:hover:not(:disabled) { background:#2b3140; } button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:#2d5bd7; border-color:#2d5bd7; } button.danger { background:#7a2730; border-color:#7a2730; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:6px; }
+  #stateCard { text-align:center; padding:18px 10px; border-radius:8px; background:#11141a; border:2px solid var(--line); }
+  #stateBig { font-size:38px; font-weight:700; letter-spacing:.02em; }
+  #stateSub { color:var(--dim); margin-top:2px; }
+  #countdown { font-size:54px; font-variant-numeric:tabular-nums; font-weight:300; }
+  #progress { height:8px; background:#222733; border-radius:4px; overflow:hidden; margin-top:8px; display:flex; }
+  #progress div { height:100%; }
+  .dim { color:var(--dim); } .mono { font-family: ui-monospace, Menlo, monospace; font-size:12px; }
+  #events { max-height:220px; overflow:auto; font-size:12px; }
+  #events div { border-bottom:1px solid #1f2430; padding:2px 0; }
+  #events .err { color:var(--bad); }
+  canvas { width:100%; display:block; background:#0c0e12; border-radius:6px; }
+  #traces { height:640px; } #spectrum { height:220px; } #alphaTl { height:200px; } #blocks { height:200px; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; }
+  td, th { border-bottom:1px solid var(--line); padding:3px 5px; text-align:left; vertical-align:top; }
+  th { color:var(--dim); font-weight:600; }
+  details summary { cursor:pointer; color:var(--dim); }
+  .legend span { margin-right:12px; font-size:12px; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:middle; }
+  #pred { font-size:20px; font-weight:600; }
+  ol, ul { margin:4px 0 4px 18px; padding:0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>EEG eyes open / closed · seca CT331</h1>
+  <span class="pill" id="pStudio">studio <b>–</b></span>
+  <span class="pill" id="pSeca">seca <b>–</b></span>
+  <span class="pill" id="pRate">stream <b>–</b></span>
+  <span class="pill" id="pMissing">missing blocks <b>–</b></span>
+  <span class="pill" id="pLeadOff">lead-off <b>–</b></span>
+  <span class="pill" id="pBatt">battery <b>–</b></span>
+  <span class="pill">log <b class="mono" id="pLog">–</b></span>
+  <span class="pill" id="pMarker">markers <b>–</b></span>
+</header>
+<main>
+<div>
+  <div class="panel">
+    <h2>1 · seca capture</h2>
+    <div class="row">
+      <select id="transport"><option value="bluetooth">Bluetooth (battery)</option><option value="usb">USB (mains noise!)</option></select>
+      <select id="rate"><option>1000</option><option selected>2000</option><option>4000</option></select><span class="dim">Hz</span>
+    </div>
+    <div class="row">
+      <button class="primary" id="secaStart">Start capture</button>
+      <button class="danger" id="secaStop">Stop</button>
+      <a class="dim" href="http://127.0.0.1:8780/" target="_blank">open studio ↗</a>
+    </div>
+    <div class="dim" id="secaMsg" style="font-size:12px">Bluetooth at 2 kHz is the safe gap-free rate. The journal keeps every raw sample; this page sees the studio's ~500 Hz display stream.</div>
+  </div>
+
+  <div class="panel">
+    <h2>2 · protocol</h2>
+    <div class="row">
+      <select id="mode">
+        <option value="full">Full: settle 60 s · blink 10 s · recovery 20 s · Run A 12×30 s · break 60 s · Run B 12×30 s (≈15 min)</option>
+        <option value="single">Single run: blink 10 s · recovery 20 s · one run 12×30 s (≈6.5 min)</option>
+        <option value="quick">Quick check: 4 × 15 s blocks (1 min)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label class="dim">run label <input id="runLabel" value="C" size="3"></label>
+      <label class="dim"><input type="checkbox" id="voice" checked> voice cues</label>
+      <button id="testVoice">Test voice</button>
+    </div>
+    <div class="row">
+      <button class="primary" id="go">Start protocol</button>
+      <button class="danger" id="abort" disabled>Abort</button>
+    </div>
+    <div id="stateCard">
+      <div id="stateBig">idle</div>
+      <div id="countdown">–</div>
+      <div id="stateSub">&nbsp;</div>
+      <div id="progress"></div>
+      <div class="dim" id="elapsed" style="margin-top:4px;font-size:12px">&nbsp;</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>3 · operator marks</h2>
+    <div class="row">
+      <button data-mark="movement">movement</button><button data-mark="swallow">swallow</button>
+      <button data-mark="jaw/talk">jaw / talk</button><button data-mark="drowsy">drowsy</button>
+      <button data-mark="electrode_touched">electrode touched</button><button data-mark="wrong_eye_state">wrong eye state</button>
+    </div>
+    <div class="row"><input id="note" placeholder="free-text note (no names)" style="flex:1"><button id="noteBtn">Add</button></div>
+    <div id="events" class="mono"></div>
+  </div>
+</div>
+
+<div>
+  <div class="panel">
+    <h2>Live traces · 1–40 Hz, 50/100 Hz notch, µV</h2>
+    <div class="row">
+      <label class="dim">view <select id="view"><option value="montage" selected>all electrodes vs left mastoid (9)</option><option value="raw">seca leads as recorded (12)</option><option value="posterior">posterior + EOG (5)</option></select></label>
+      <label class="dim">scale <select id="scale"><option value="auto">auto</option><option>25</option><option>50</option><option selected>100</option><option>200</option><option>500</option><option>2000</option></select> µV per lane half-height</label>
+      <label class="dim"><input type="checkbox" id="filt" checked> display filters</label>
+      <span class="dim" id="traceInfo"></span>
+    </div>
+    <canvas id="traces"></canvas>
+  </div>
+  <div class="grid2">
+    <div class="panel">
+      <h2>Spectrum · last 4 s · O1 (lead I), O2 (lead II)</h2>
+      <canvas id="spectrum"></canvas>
+      <div class="dim" id="specInfo" style="font-size:12px">&nbsp;</div>
+    </div>
+    <div class="panel">
+      <h2>Alpha 8–13 Hz power over time (mean O1, O2)</h2>
+      <canvas id="alphaTl"></canvas>
+      <div class="legend"><span><i class="sw" style="background:var(--open)"></i>open</span><span><i class="sw" style="background:var(--closed)"></i>closed</span><span><i class="sw" style="background:var(--blink)"></i>blink cal</span><span><i class="sw" style="background:var(--brk)"></i>settle / break</span></div>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="panel">
+      <h2>Per-block alpha (live estimate, first 5 s of each block skipped)</h2>
+      <canvas id="blocks"></canvas>
+      <div id="blockInfo" class="dim" style="font-size:12px">&nbsp;</div>
+    </div>
+    <div class="panel">
+      <h2>Live predictor · threshold on mean posterior log-alpha</h2>
+      <div class="dim" style="font-size:12px">Threshold = midpoint of open/closed block means from the first run (A); then tested on later runs (B, …). The canonical analysis (logistic regression, whole-block splits) is offline from the WAL.</div>
+      <div style="margin-top:8px">Prediction now: <span id="pred">–</span></div>
+      <div id="predInfo" class="mono" style="margin-top:6px">&nbsp;</div>
+    </div>
+  </div>
+  <div class="panel">
+    <details>
+      <summary>Electrode placement (use the printed cable labels, not colours) and participant instructions</summary>
+      <div class="grid2" style="margin-top:8px">
+      <table>
+        <tr><th>Cable</th><th>Site</th><th>Role</th></tr>
+        <tr><td>R / RA</td><td>Left mastoid (bone behind left ear)</td><td>Reference for I and II</td></tr>
+        <tr><td>L / LA</td><td>O1 left occipital</td><td>Lead I = O1 − M1</td></tr>
+        <tr><td>F / LL</td><td>O2 right occipital</td><td>Lead II = O2 − M1</td></tr>
+        <tr><td>N / RL</td><td>Right lower leg</td><td>Neutral / bias, not a channel</td></tr>
+        <tr><td>C1 / V1</td><td>P3 left parietal</td><td>P3 = V1 + (I+II)/3</td></tr>
+        <tr><td>C2 / V2</td><td>P4 right parietal</td><td>P4 = V2 + (I+II)/3</td></tr>
+        <tr><td>C3 / V3</td><td>Right mastoid</td><td>Alternative reference</td></tr>
+        <tr><td>C4 / V4</td><td>Fz midline frontal</td><td>Fz = V4 + (I+II)/3</td></tr>
+        <tr><td>C5 / V5</td><td>Above left eyebrow</td><td>EOG = V5 − V6</td></tr>
+        <tr><td>C6 / V6</td><td>Upper cheek below left eye</td><td>(lower eye electrode)</td></tr>
+      </table>
+      <div>
+        <b>Read to the participant before starting</b>
+        <ul>
+          <li>Sit comfortably, jaw and shoulders relaxed. Keep your head still and stay awake.</li>
+          <li>When asked to open your eyes, look at the dot in front of you. Blink naturally when you need to.</li>
+          <li>When asked to close your eyes, close them gently without squeezing.</li>
+          <li>Keep doing that until the next spoken instruction. No need to count, talk or press anything.</li>
+          <li>During blink calibration, blink gently once each time you hear “blink”.</li>
+        </ul>
+        <b>Operator</b>
+        <ul>
+          <li>Fixed dot at eye level, steady lighting, head not resting on occipital electrodes, cables supported.</li>
+          <li>Battery / Bluetooth only; never earth the neutral electrode.</li>
+          <li>Keep this tab in the foreground (background tabs throttle timers). Actual cue times are logged regardless.</li>
+          <li>Within a run, if the next block has the same eye state there is no spoken cue; the participant just continues.</li>
+        </ul>
+      </div>
+      </div>
+    </details>
+  </div>
+</div>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const COLORS = { open: "#f2a93b", closed: "#8b6cff", blink: "#3cc6b4", break: "#596173", settle: "#596173", end: "#596173" };
+
+// ---------------- logging ----------------
+let markerOk = 0, markerFail = 0;
+function logLine(text, cls) {
+  const d = document.createElement("div");
+  d.textContent = new Date().toLocaleTimeString() + "  " + text;
+  if (cls) d.className = cls;
+  $("events").prepend(d);
+  while ($("events").childNodes.length > 300) $("events").lastChild.remove();
+}
+async function logEvent(ev, marker) {
+  const body = { ...ev, wall_unix_ms: Date.now(), perf_ms: performance.now(), session: session && session.id };
+  if (marker) body.marker = marker;
+  try {
+    const r = await fetch("/api/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (marker) {
+      if (j.marker && j.marker.ok) markerOk++; else { markerFail++; logLine("marker NOT written: " + (j.marker && j.marker.error), "err"); }
+      const p = $("pMarker"); p.className = "pill " + (markerFail ? "bad" : "ok"); p.querySelector("b").textContent = markerOk + " ok" + (markerFail ? " / " + markerFail + " failed" : "");
+    }
+  } catch (e) { logLine("LOCAL LOG FAILED: " + e.message, "err"); }
+}
+fetch("/api/session").then((r) => r.json()).then((j) => { $("pLog").textContent = j.log; }).catch(() => {});
+
+// ---------------- audio ----------------
+let audio = null;
+function beep(freq = 880, ms = 120, gain = 0.15) {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = freq; g.gain.value = gain;
+  o.connect(g).connect(audio.destination);
+  const t = audio.currentTime; g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000);
+  o.start(t); o.stop(t + ms / 1000 + 0.02);
+}
+function say(text) {
+  if (!$("voice").checked || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.rate = 0.95; u.lang = "en-GB";
+  speechSynthesis.speak(u);
+}
+$("testVoice").onclick = () => { audio = audio || new AudioContext(); beep(); say("Close your eyes."); };
+
+// ---------------- studio state / seca control ----------------
+async function studioPost(path, body) {
+  const r = await fetch("/studio" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+function pill(id, text, level) { const p = $(id); p.className = "pill" + (level ? " " + level : ""); p.querySelector("b").textContent = text; }
+async function pollState() {
+  try {
+    const r = await fetch("/studio/api/state"); const s = await r.json();
+    if (!r.ok) throw new Error(s.error);
+    pill("pStudio", "up", "ok");
+    const p = (s.processes || []).find((x) => x.name === "seca");
+    const phase = p ? p.phase : "?";
+    pill("pSeca", phase + (s.seca && s.seca.rate_hz ? " · " + s.seca.rate_hz + " Hz" : ""), phase === "running" ? "ok" : (p && p.last_exit_ok === false ? "bad" : ""));
+    $("secaStart").disabled = !!(p && (p.phase !== "stopped" || p.wanted));
+    $("secaStop").disabled = !(p && (p.phase !== "stopped" || p.wanted));
+    if (p && p.phase === "stopped" && p.last_exit) $("secaMsg").textContent = "seca last exit: " + p.last_exit;
+  } catch (e) { pill("pStudio", "unreachable", "bad"); }
+}
+setInterval(pollState, 2000); pollState();
+$("secaStart").onclick = async () => {
+  try {
+    const j = await studioPost("/api/seca/start", { rate_hz: Number($("rate").value), transport: $("transport").value, device: null, contact_detection: false });
+    $("secaMsg").textContent = "capture started";
+    logEvent({ kind: "seca_start", rate_hz: Number($("rate").value), transport: $("transport").value });
+    logLine("seca capture started @ " + $("rate").value + " Hz " + $("transport").value);
+  } catch (e) { $("secaMsg").textContent = "start failed: " + e.message; logLine("seca start failed: " + e.message, "err"); }
+  pollState();
+};
+$("secaStop").onclick = async () => {
+  if (session && !session.done && !confirm("Protocol is running. Stop the seca anyway?")) return;
+  try { await studioPost("/api/seca/stop"); logEvent({ kind: "seca_stop" }); logLine("seca stopped"); } catch (e) { logLine("seca stop failed: " + e.message, "err"); }
+  pollState();
+};
+
+// ---------------- signal processing ----------------
+function biquad(type, f0, fs, Q) {
+  const w = 2 * Math.PI * f0 / fs, c = Math.cos(w), s = Math.sin(w), a = s / (2 * Q);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === "lp") { b0 = (1 - c) / 2; b1 = 1 - c; b2 = (1 - c) / 2; }
+  else if (type === "hp") { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = (1 + c) / 2; }
+  else { b0 = 1; b1 = -2 * c; b2 = 1; }
+  a0 = 1 + a; a1 = -2 * c; a2 = 1 - a;
+  const k = { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0, x1: 0, x2: 0, y1: 0, y2: 0 };
+  return (x) => { const y = k.b0 * x + k.b1 * k.x1 + k.b2 * k.x2 - k.a1 * k.y1 - k.a2 * k.y2; k.x2 = k.x1; k.x1 = x; k.y2 = k.y1; k.y1 = y; return y; };
+}
+// Channels 0-9: every electrode against the left mastoid (R) plus the bipolar EOG; 10-21: the
+// seca's own 12 leads as delivered (limb leads and V1-V6 against the Wilson central terminal).
+const CH = ["O1 (L, lead I)", "O2 (F, lead II)", "P3 (V1)", "P4 (V2)", "M2 right mastoid (V3)", "Fz (V4)", "above eye (V5)", "below eye (V6)", "EOG V5−V6", "O2−O1 (lead III)",
+  "I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"];
+const CH_COL = ["#7fb4ff", "#9be38f", "#7fb4ff", "#9be38f", "#c79bff", "#d0d4dc", "#3cc6b4", "#3cc6b4", "#3cc6b4", "#ffb38a",
+  "#7fb4ff", "#9be38f", "#ffb38a", "#d0d4dc", "#d0d4dc", "#d0d4dc", "#7fb4ff", "#9be38f", "#c79bff", "#d0d4dc", "#3cc6b4", "#3cc6b4"];
+const EOG_CH = 8;
+const VIEWS = { montage: [0, 1, 2, 3, 4, 5, 6, 7, 8], raw: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21], posterior: [0, 1, 2, 3, 8] };
+const sig = { fs: 0, n: 0, pos: 0, total: 0, raw: [], disp: [], hp: [], hpPos: 0, N: 0, filters: [], last: [], gaps: 0 };
+function resetSig(fs) {
+  sig.fs = fs; sig.n = Math.max(1, Math.round(fs * 10)); sig.pos = 0; sig.total = 0; sig.gaps = 0;
+  sig.N = 1; while (sig.N < fs * 4) sig.N *= 2;
+  sig.disp = CH.map(() => new Float32Array(sig.n).fill(NaN));
+  sig.hp = CH.map(() => new Float32Array(sig.N));
+  sig.filters = CH.map(() => ({ hp1: biquad("hp", 1, fs, 0.7071), hp2: biquad("hp", 1, fs, 0.7071), notch: biquad("notch", 50, fs, 20), notch2: biquad("notch", 100, fs, 20), lp: biquad("lp", 40, fs, 0.7071), lp2: biquad("lp", 40, fs, 0.7071), dc: null }));
+  sig.last = CH.map(() => 0);
+  cueMarks.length = 0;
+}
+function pushEcg(m) {
+  if (!m.display_hz) return;
+  if (m.display_hz !== sig.fs) resetSig(m.display_hz);
+  const L = m.leads, len = L[0].length, filt = $("filt").checked;
+  for (let i = 0; i < len; i++) {
+    const I = L[0][i], II = L[1][i], V1 = L[6][i], V2 = L[7][i], V4 = L[9][i], V5 = L[10][i], V6 = L[11][i];
+    const c = (I !== null && II !== null) ? (I + II) / 3 : null;
+    const ref = (v) => (v !== null && c !== null) ? v + c : null;
+    const vals = [I, II, ref(V1), ref(V2), ref(L[8][i]), ref(V4), ref(V5), ref(V6), (V5 !== null && V6 !== null) ? V5 - V6 : null, L[2][i]];
+    for (let l = 0; l < 12; l++) vals.push(L[l][i]);
+    for (let ch = 0; ch < CH.length; ch++) {
+      let v = vals[ch]; const f = sig.filters[ch];
+      const gap = v === null;
+      if (gap) { v = sig.last[ch]; if (ch === 0) sig.gaps++; } else { v *= 1000; sig.last[ch] = v; }
+      if (f.dc === null) f.dc = v;
+      const h = f.hp2(f.hp1(v - f.dc));
+      sig.hp[ch][sig.hpPos] = h;
+      const d = f.lp2(f.lp(f.notch2(f.notch(h))));
+      sig.disp[ch][sig.pos] = gap ? NaN : (filt ? d : v - f.dc);
+    }
+    sig.pos = (sig.pos + 1) % sig.n; sig.hpPos = (sig.hpPos + 1) % sig.N; sig.total++;
+  }
+}
+function connectSse() {
+  const es = new EventSource("/studio/events/seca");
+  es.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === "lagged") { es.close(); setTimeout(connectSse, 200); return; }
+    if (m.type === "snapshot") { if (m.session) resetSig(m.session.display_hz); if (m.stats) stats(m.stats); }
+    else if (m.type === "session") resetSig(m.display_hz);
+    else if (m.type === "ecg") pushEcg(m);
+    else if (m.type === "stats") stats(m);
+    else if (m.type === "event" && m.severity !== "info") logLine("seca " + m.event + " " + JSON.stringify(m.details || {}), m.severity === "error" ? "err" : "");
+  };
+  es.onerror = () => { es.close(); setTimeout(connectSse, 2000); };
+}
+let lastStats = null;
+function stats(s) {
+  lastStats = s;
+  const age = s.last_rx_unix_ns ? (Date.now() - s.last_rx_unix_ns / 1e6) / 1000 : null;
+  pill("pRate", s.delivered_hz ? s.delivered_hz.toFixed(0) + " Hz" + (age !== null ? " · " + age.toFixed(1) + " s ago" : "") : "–", age !== null && age < 3 ? "ok" : (age !== null ? "bad" : ""));
+  pill("pMissing", String(s.missing_blocks ?? "–"), s.missing_blocks ? "warn" : "ok");
+  if (s.lead_off_mask === null || s.lead_off_mask === undefined) pill("pLeadOff", "–");
+  else {
+    const names = ["V1/P3", "V2/P4", "V3/M2", "V4/Fz", "V5", "V6", "I", "II"];
+    const off = names.filter((_, i) => s.lead_off_mask & (1 << i));
+    pill("pLeadOff", off.length ? off.join(" ") : "none", off.length ? "bad" : "ok");
+  }
+  pill("pBatt", s.battery_percent == null ? "–" : s.battery_percent + "%", s.battery_percent != null && s.battery_percent < 20 ? "warn" : "");
+}
+connectSse();
+
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k, b = a + len / 2, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+// PSD (µV²/Hz) of the last N hp-filtered samples of a channel.
+function psd(ch) {
+  const N = sig.N, re = new Float64Array(N), im = new Float64Array(N), src = sig.hp[ch];
+  let mean = 0; for (let i = 0; i < N; i++) mean += src[i]; mean /= N;
+  let wsum = 0;
+  for (let i = 0; i < N; i++) { const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)); wsum += w * w; re[i] = (src[(sig.hpPos + i) % N] - mean) * w; }
+  fft(re, im);
+  const out = new Float64Array(N / 2), scale = 2 / (sig.fs * wsum);
+  for (let k = 0; k < N / 2; k++) out[k] = (re[k] * re[k] + im[k] * im[k]) * scale;
+  return out;
+}
+function bandPower(p, lo, hi) { const df = sig.fs / sig.N; let s = 0; for (let k = Math.ceil(lo / df); k <= Math.floor(hi / df); k++) s += p[k]; return s * df; }
+
+// ---------------- protocol ----------------
+let session = null;
+const stageHist = []; // {t0, t1, state} in perf ms
+const alphaHist = []; // {t, la, r1, r2}
+const blockStats = []; // {run, block, state, vals[]}
+const cueMarks = [];  // {sample, state}
+function rnd() { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 2 ** 32; }
+function runBlocks(run, pairs, dur) {
+  const out = [];
+  for (let p = 0; p < pairs; p++) { const order = rnd() < 0.5 ? ["open", "closed"] : ["closed", "open"]; for (const s of order) out.push({ phase: "run", run, state: s, dur }); }
+  out.forEach((b, i) => { b.block = i + 1; b.nBlocks = out.length; b.cued = i === 0 || out[i - 1].state !== b.state; b.say = b.state === "open" ? (i === 0 ? "Open your eyes and look at the dot." : "Open your eyes.") : "Close your eyes."; });
+  return out;
+}
+function blinkCal() {
+  return [
+    { phase: "blink_cal", state: "blink", dur: 10, cued: true, say: "Blink calibration.", sub: [1.5, 3.5, 5.5, 7.5, 9.5].map((at, i) => ({ at, n: i + 1 })) },
+    { phase: "recovery", state: "open", dur: 20, cued: true, say: "Look at the dot and blink naturally." },
+  ];
+}
+function buildStages(mode) {
+  let st = [];
+  if (mode === "full") {
+    st.push({ phase: "settle", state: "settle", dur: 60, cued: true, say: "Please relax, eyes open, and look at the dot." });
+    st = st.concat(blinkCal(), runBlocks("A", 6, 30));
+    st.push({ phase: "break", state: "break", dur: 60, cued: true, say: "Break. Relax with your eyes open, but keep your head still." });
+    st = st.concat(runBlocks("B", 6, 30));
+  } else if (mode === "single") {
+    st = st.concat(blinkCal(), runBlocks(($("runLabel").value || "C").trim().slice(0, 4), 6, 30));
+  } else {
+    st = runBlocks("T", 2, 15);
+  }
+  let t = 0; for (const s of st) { s.start = t; t += s.dur; s.end = t; }
+  return st;
+}
+function stageLabel(s) { return s.phase === "run" ? `eeg:${s.run}${String(s.block).padStart(2, "0")}:${s.state}` : `eeg:${s.phase}`; }
+function startProtocol() {
+  audio = audio || new AudioContext(); audio.resume();
+  const mode = $("mode").value, stages = buildStages(mode);
+  session = { id: "s" + Date.now().toString(36), mode, stages, t0: performance.now() + 300, idx: -1, done: false, firedSub: new Set() };
+  stageHist.length = 0; alphaHist.length = 0; blockStats.length = 0; predictor.thr = null; predictor.trainRun = null; predictor.hits = { open: [0, 0], closed: [0, 0] };
+  const total = stages[stages.length - 1].end;
+  $("progress").innerHTML = stages.map((s) => `<div style="width:${(100 * s.dur / total).toFixed(3)}%;background:${COLORS[s.state]};opacity:.35" title="${stageLabel(s)}"></div>`).join("");
+  logEvent({ kind: "protocol_start", mode, schedule: stages.map((s) => ({ label: stageLabel(s), phase: s.phase, run: s.run || null, block: s.block || null, state: s.state, start_s: s.start, dur_s: s.dur, cued: s.cued })) },
+    { label: "eeg:protocol_start", note: `mode=${mode} session=${session.id} stages=${stages.length} total_s=${total}` });
+  logLine(`protocol start (${mode}), ${stages.length} stages, ${total} s`);
+  $("go").disabled = true; $("abort").disabled = false; $("mode").disabled = true;
+}
+function enterStage(s, tNow) {
+  const prev = stageHist[stageHist.length - 1]; const now = performance.now();
+  if (prev) prev.t1 = now;
+  stageHist.push({ t0: now, t1: null, state: s.state });
+  s.t0perf = now;
+  cueMarks.push({ sample: sig.total, state: s.state });
+  if (s.cued) { beep(s.state === "closed" ? 520 : 880); setTimeout(() => say(s.say), 150); }
+  if (s.phase === "run") blockStats.push({ run: s.run, block: s.block, state: s.state, vals: [], s });
+  const label = stageLabel(s);
+  logEvent({ kind: "stage", label, phase: s.phase, run: s.run || null, block: s.block || null, state: s.state, cued: s.cued, planned_offset_s: s.start, actual_offset_s: +tNow.toFixed(3), dur_s: s.dur, seca_display_sample: sig.total },
+    { label, note: `session=${session.id} state=${s.state} cued=${s.cued ? 1 : 0} planned_s=${s.start} actual_s=${tNow.toFixed(3)} dur_s=${s.dur}` });
+  logLine(`${label}${s.cued ? "" : " (silent)"}`);
+}
+function tick() {
+  if (!session || session.done) return;
+  const t = (performance.now() - session.t0) / 1000, st = session.stages;
+  if (t < 0) return;
+  while (session.idx + 1 < st.length && t >= st[session.idx + 1].start) { session.idx++; enterStage(st[session.idx], t); }
+  const s = st[session.idx];
+  if (s && s.sub) for (const b of s.sub) {
+    const key = session.idx + ":" + b.n;
+    if (!session.firedSub.has(key) && t >= s.start + b.at) {
+      session.firedSub.add(key); beep(1200, 80); say("Blink");
+      logEvent({ kind: "blink_cue", n: b.n, planned_offset_s: s.start + b.at, actual_offset_s: +t.toFixed(3) }, { label: `eeg:blink${b.n}`, note: `session=${session.id} actual_s=${t.toFixed(3)}` });
+    }
+  }
+  const total = st[st.length - 1].end;
+  if (t >= total) { finish("complete"); return; }
+  const rem = s.end - t;
+  $("stateBig").textContent = s.state === "closed" ? "EYES CLOSED" : s.state === "open" ? "EYES OPEN" : s.state === "blink" ? "BLINK CAL" : s.phase.toUpperCase();
+  $("stateBig").style.color = COLORS[s.state];
+  $("stateCard").style.borderColor = COLORS[s.state];
+  $("countdown").textContent = Math.ceil(rem);
+  const nxt = st[session.idx + 1];
+  $("stateSub").textContent = (s.phase === "run" ? `Run ${s.run} · block ${s.block}/${s.nBlocks}` : s.phase) + (nxt ? ` · next: ${nxt.phase === "run" ? nxt.state + (nxt.cued ? "" : " (no cue)") : nxt.phase}` : " · last");
+  $("elapsed").textContent = `${fmt(t)} / ${fmt(total)}`;
+  [...$("progress").children].forEach((d, i) => { d.style.opacity = i < session.idx ? ".9" : i === session.idx ? "1" : ".3"; });
+}
+function fmt(s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+function finish(why) {
+  clearInterval(session.timer); session.done = true;
+  const prev = stageHist[stageHist.length - 1]; if (prev) prev.t1 = performance.now();
+  stageHist.push({ t0: performance.now(), t1: null, state: "end" });
+  const t = (performance.now() - session.t0) / 1000;
+  beep(660, 300);
+  say(why === "complete" ? "Finished. Thank you, you can relax." : "Stopped. You can relax.");
+  logEvent({ kind: "protocol_end", reason: why, actual_offset_s: +t.toFixed(3), block_summary: blockStats.map((b) => ({ run: b.run, block: b.block, state: b.state, n: b.vals.length, mean_log_alpha: mean(b.vals) })) },
+    { label: why === "complete" ? "eeg:protocol_end" : "eeg:protocol_abort", note: `session=${session.id} actual_s=${t.toFixed(3)}` });
+  logLine("protocol " + why);
+  $("stateBig").textContent = why === "complete" ? "DONE" : "ABORTED"; $("stateBig").style.color = ""; $("countdown").textContent = "–";
+  $("stateCard").style.borderColor = "";
+  $("go").disabled = false; $("abort").disabled = true; $("mode").disabled = false;
+}
+$("go").onclick = startProtocol;
+$("abort").onclick = () => { if (session && !session.done && confirm("Abort the protocol?")) finish("aborted"); };
+function opMark(what) {
+  const t = session && !session.done ? ((performance.now() - session.t0) / 1000).toFixed(3) : null;
+  logEvent({ kind: "operator_mark", what, actual_offset_s: t === null ? null : +t }, { label: "eeg:mark:" + what.slice(0, 80), note: session ? `session=${session.id} actual_s=${t}` : null });
+  logLine("mark: " + what);
+}
+document.querySelectorAll("[data-mark]").forEach((b) => (b.onclick = () => opMark(b.dataset.mark)));
+$("noteBtn").onclick = () => { const v = $("note").value.trim(); if (v) { opMark("note: " + v); $("note").value = ""; } };
+$("note").addEventListener("keydown", (e) => { if (e.key === "Enter") $("noteBtn").click(); });
+
+// ---------------- live analysis ----------------
+function mean(a) { return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; }
+const predictor = { thr: null, trainRun: null, hits: { open: [0, 0], closed: [0, 0] } };
+let lastSpec = null;
+function analyse() {
+  if (!sig.fs || sig.total < sig.N) { $("specInfo").textContent = sig.fs ? `buffering ${(sig.total / sig.fs).toFixed(1)} / ${(sig.N / sig.fs).toFixed(1)} s` : "waiting for seca stream…"; return; }
+  const p1 = psd(0), p2 = psd(1);
+  lastSpec = [p1, p2];
+  const a1 = bandPower(p1, 8, 13), a2 = bandPower(p2, 8, 13), t1 = bandPower(p1, 4, 30), t2 = bandPower(p2, 4, 30);
+  const la = (Math.log10(a1) + Math.log10(a2)) / 2;
+  // peak frequency 7-14 Hz
+  const df = sig.fs / sig.N; let pk = 0, pkf = 0;
+  for (let k = Math.ceil(7 / df); k <= 14 / df; k++) { const v = p1[k] + p2[k]; if (v > pk) { pk = v; pkf = k * df; } }
+  // EOG peak-to-peak over last 4 s
+  let mn = Infinity, mx = -Infinity; const e = sig.hp[EOG_CH]; for (let i = 0; i < sig.N; i++) { if (e[i] < mn) mn = e[i]; if (e[i] > mx) mx = e[i]; }
+  const now = performance.now();
+  alphaHist.push({ t: now, la, r1: a1 / t1, r2: a2 / t2 });
+  while (alphaHist.length && alphaHist[0].t < now - 8 * 60e3) alphaHist.shift();
+  $("specInfo").textContent = `alpha O1 ${a1.toFixed(1)} µV² (${(100 * a1 / t1).toFixed(0)}% of 4–30 Hz) · O2 ${a2.toFixed(1)} µV² (${(100 * a2 / t2).toFixed(0)}%) · peak ${pkf.toFixed(1)} Hz · EOG p-p ${(mx - mn).toFixed(0)} µV`;
+  // per-block accumulation: window [now-4.1 s-~0.5 s latency, now] must start ≥5 s after the cue
+  if (session && !session.done) {
+    const s = session.stages[session.idx];
+    const b = blockStats[blockStats.length - 1];
+    if (s && s.phase === "run" && b && b.s === s && now - (sig.N / sig.fs) * 1000 - 500 >= s.t0perf + 5000) {
+      b.vals.push(la);
+      if (predictor.thr !== null && s.run !== predictor.trainRun) {
+        const predClosed = la > predictor.thr; const h = predictor.hits[s.state]; h[1]++; if ((s.state === "closed") === predClosed) h[0]++;
+      }
+    }
+    // fit predictor at the end of the first run
+    if (predictor.thr === null && s && blockStats.length && (s.phase !== "run" || s.run !== blockStats[0].run)) maybeFit();
+  }
+  if (predictor.thr !== null) {
+    const c = la > predictor.thr; $("pred").textContent = c ? "eyes closed" : "eyes open"; $("pred").style.color = c ? COLORS.closed : COLORS.open;
+    const ho = predictor.hits.open, hc = predictor.hits.closed;
+    const bal = ho[1] && hc[1] ? (0.5 * (ho[0] / ho[1] + hc[0] / hc[1]) * 100).toFixed(0) + "%" : "–";
+    $("predInfo").textContent = `trained on run ${predictor.trainRun}; threshold log10 alpha = ${predictor.thr.toFixed(2)}\ntest windows (0.5 s steps, overlapping): open ${ho[0]}/${ho[1]}, closed ${hc[0]}/${hc[1]}, balanced accuracy ${bal}`;
+  } else $("predInfo").textContent = "waiting for the first run to finish (needs ≥2 open and ≥2 closed blocks)";
+}
+function maybeFit() {
+  if (!blockStats.length) return;
+  const run = blockStats[0].run, bs = blockStats.filter((b) => b.run === run && b.vals.length);
+  const o = bs.filter((b) => b.state === "open").map((b) => mean(b.vals)), c = bs.filter((b) => b.state === "closed").map((b) => mean(b.vals));
+  if (o.length < 2 || c.length < 2) return;
+  predictor.thr = (mean(o) + mean(c)) / 2; predictor.trainRun = run;
+  logEvent({ kind: "predictor_fit", run, mean_open: mean(o), mean_closed: mean(c), threshold: predictor.thr });
+  logLine(`predictor fitted on run ${run}: closed−open = ${(mean(c) - mean(o)).toFixed(2)} log10 units`);
+}
+// Clock from a Web Worker: Chrome throttles main-thread timers in hidden or background tabs (to
+// once a minute after 5 min), which would delay cues; worker timers are not throttled that way.
+let lastAnalyse = 0;
+const clock = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 20);"], { type: "text/javascript" })));
+clock.onmessage = () => {
+  try { tick(); } catch (e) { console.error(e); }
+  const now = performance.now();
+  if (now - lastAnalyse >= 500) { lastAnalyse = now; try { analyse(); } catch (e) { console.error(e); } }
+};
+
+// ---------------- drawing ----------------
+function fit(c) { const d = window.devicePixelRatio || 1, w = Math.round(c.clientWidth * d), h = Math.round(c.clientHeight * d); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return d; }
+function drawTraces() {
+  const c = $("traces"), d = fit(c), g = c.getContext("2d"), W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  if (!sig.fs) { g.fillStyle = "#8a92a3"; g.font = 14 * d + "px sans-serif"; g.fillText("waiting for seca stream (start capture)…", 20 * d, 30 * d); return; }
+  const view = VIEWS[$("view").value], lane = H / view.length, n = sig.n, scaleSel = $("scale").value;
+  // cue lines
+  for (const m of cueMarks) {
+    const age = sig.total - m.sample; if (age < 0 || age >= n) continue;
+    const x = W * (1 - age / n); g.strokeStyle = COLORS[m.state] || "#888"; g.lineWidth = 2 * d; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+  }
+  // 1 s grid
+  g.strokeStyle = "#1c212b"; g.lineWidth = 1;
+  for (let s = 1; s < 10; s++) { const x = W * s / 10; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+  const info = [];
+  for (let row = 0; row < view.length; row++) {
+    const ch = view[row], buf = sig.disp[ch], y0 = lane * (row + 0.5);
+    let half = Number(scaleSel);
+    // rms over the last 2 s
+    let ss = 0, cnt = 0; for (let k = 1; k <= Math.min(n, sig.fs * 2); k++) { const v = buf[(sig.pos - k + n) % n]; if (!isNaN(v)) { ss += v * v; cnt++; } }
+    const rms = cnt ? Math.sqrt(ss / cnt) : NaN;
+    if (scaleSel === "auto") half = Math.max(10, (isNaN(rms) ? 50 : rms * 4));
+    g.strokeStyle = "#232936"; g.beginPath(); g.moveTo(0, y0); g.lineTo(W, y0); g.stroke();
+    g.strokeStyle = CH_COL[ch]; g.lineWidth = 1.2 * d; g.beginPath();
+    const step = Math.max(1, Math.floor(n / W)); let pen = false;
+    for (let i = 0; i < n; i += step) {
+      const v = buf[(sig.pos + i) % n]; const x = W * i / n;
+      if (isNaN(v)) { pen = false; continue; }
+      const y = y0 - Math.max(-1.2, Math.min(1.2, v / half)) * lane / 2;
+      if (pen) g.lineTo(x, y); else { g.moveTo(x, y); pen = true; }
+    }
+    g.stroke();
+    g.fillStyle = "#c9ced8"; g.font = 12 * d + "px sans-serif";
+    g.fillText(`${CH[ch]}  rms ${isNaN(rms) ? "–" : rms.toFixed(1)} µV  ±${half.toFixed(0)}`, 6 * d, lane * row + 14 * d);
+  }
+  $("traceInfo").textContent = `${sig.fs.toFixed(0)} Hz display · gaps ${sig.gaps} samples · 10 s window, newest at right`;
+}
+function drawSpectrum() {
+  const c = $("spectrum"), d = fit(c), g = c.getContext("2d"), W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  if (!lastSpec) return;
+  const fmax = 45, df = sig.fs / sig.N, padL = 34 * d, padB = 18 * d;
+  let lo = Infinity, hi = -Infinity;
+  for (const p of lastSpec) for (let k = Math.ceil(1 / df); k <= fmax / df; k++) { const v = Math.log10(p[k] + 1e-6); if (v < lo) lo = v; if (v > hi) hi = v; }
+  lo = Math.floor(lo); hi = Math.ceil(hi);
+  const X = (f) => padL + (W - padL) * f / fmax, Y = (v) => (H - padB) * (1 - (v - lo) / (hi - lo || 1));
+  g.fillStyle = "rgba(139,108,255,.14)"; g.fillRect(X(8), 0, X(13) - X(8), H - padB);
+  g.fillStyle = "#8a92a3"; g.font = 11 * d + "px sans-serif";
+  for (let f = 0; f <= fmax; f += 5) g.fillText(f, X(f) - 4 * d, H - 4 * d);
+  for (let v = lo; v <= hi; v++) { g.fillText("1e" + v, 2, Y(v) + 4 * d); g.strokeStyle = "#1c212b"; g.beginPath(); g.moveTo(padL, Y(v)); g.lineTo(W, Y(v)); g.stroke(); }
+  ["#7fb4ff", "#9be38f"].forEach((col, i) => {
+    const p = lastSpec[i]; g.strokeStyle = col; g.lineWidth = 1.5 * d; g.beginPath();
+    for (let k = Math.ceil(1 / df); k <= fmax / df; k++) { const x = X(k * df), y = Y(Math.log10(p[k] + 1e-6)); k === Math.ceil(1 / df) ? g.moveTo(x, y) : g.lineTo(x, y); }
+    g.stroke();
+  });
+  g.fillStyle = "#8a92a3"; g.fillText("µV²/Hz", padL + 4 * d, 12 * d);
+}
+function drawAlpha() {
+  const c = $("alphaTl"), d = fit(c), g = c.getContext("2d"), W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  const now = performance.now(), span = 6 * 60e3, X = (t) => W * (1 - (now - t) / span);
+  for (const s of stageHist) { const x0 = X(s.t0), x1 = X(s.t1 || now); if (x1 < 0) continue; g.fillStyle = COLORS[s.state] || "#333"; g.globalAlpha = 0.22; g.fillRect(Math.max(0, x0), 0, x1 - Math.max(0, x0), H); }
+  g.globalAlpha = 1;
+  const pts = alphaHist.filter((p) => p.t > now - span); if (pts.length < 2) return;
+  let lo = Math.min(...pts.map((p) => p.la)), hi = Math.max(...pts.map((p) => p.la)); if (hi - lo < 0.5) { const m = (hi + lo) / 2; lo = m - 0.25; hi = m + 0.25; }
+  const Y = (v) => H - 6 * d - (H - 20 * d) * (v - lo) / (hi - lo);
+  g.strokeStyle = "#e6e8ec"; g.lineWidth = 1.6 * d; g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(X(p.t), Y(p.la)) : g.moveTo(X(p.t), Y(p.la)))); g.stroke();
+  if (predictor.thr !== null) { g.strokeStyle = "#ff5d5d"; g.setLineDash([4 * d, 4 * d]); g.beginPath(); g.moveTo(0, Y(predictor.thr)); g.lineTo(W, Y(predictor.thr)); g.stroke(); g.setLineDash([]); }
+  g.fillStyle = "#8a92a3"; g.font = 11 * d + "px sans-serif"; g.fillText(`log10 alpha µV²  ${lo.toFixed(2)} – ${hi.toFixed(2)} · last 6 min`, 4 * d, 12 * d);
+}
+function drawBlocks() {
+  const c = $("blocks"), d = fit(c), g = c.getContext("2d"), W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  const bs = blockStats.filter((b) => b.vals.length); if (!bs.length) return;
+  const vals = bs.map((b) => mean(b.vals)); let lo = Math.min(...vals), hi = Math.max(...vals); if (hi - lo < 0.3) { const m = (hi + lo) / 2; lo = m - 0.15; hi = m + 0.15; }
+  const nTot = Math.max(12, blockStats.length), X = (i) => 20 * d + (W - 40 * d) * (i + 0.5) / nTot, Y = (v) => H - 14 * d - (H - 28 * d) * (v - lo) / (hi - lo);
+  let prevRun = null;
+  blockStats.forEach((b, i) => {
+    if (b.run !== prevRun) { g.fillStyle = "#8a92a3"; g.font = 11 * d + "px sans-serif"; g.fillText("Run " + b.run, X(i) - 6 * d, 12 * d); if (prevRun) { g.strokeStyle = "#333a49"; g.beginPath(); g.moveTo(X(i) - (W / nTot) / 2, 0); g.lineTo(X(i) - (W / nTot) / 2, H); g.stroke(); } prevRun = b.run; }
+    if (!b.vals.length) return; const v = mean(b.vals);
+    g.fillStyle = COLORS[b.state]; g.beginPath(); g.arc(X(i), Y(v), 5 * d, 0, 7); g.fill();
+  });
+  if (predictor.thr !== null) { g.strokeStyle = "#ff5d5d"; g.setLineDash([4 * d, 4 * d]); g.beginPath(); g.moveTo(0, Y(predictor.thr)); g.lineTo(W, Y(predictor.thr)); g.stroke(); g.setLineDash([]); }
+  const runs = [...new Set(bs.map((b) => b.run))].map((r) => {
+    const o = bs.filter((b) => b.run === r && b.state === "open").map((b) => mean(b.vals)), cl = bs.filter((b) => b.run === r && b.state === "closed").map((b) => mean(b.vals));
+    return o.length && cl.length ? `Run ${r}: closed/open alpha power ×${Math.pow(10, mean(cl) - mean(o)).toFixed(2)} (${cl.length}c/${o.length}o blocks)` : `Run ${r}: ${cl.length}c/${o.length}o blocks`;
+  });
+  $("blockInfo").textContent = runs.join(" · ");
+}
+function frame() { try { drawTraces(); drawSpectrum(); drawAlpha(); drawBlocks(); } catch (e) { console.error(e); } setTimeout(() => requestAnimationFrame(frame), 60); }
+frame();
+window.addEventListener("beforeunload", (e) => { if (session && !session.done) { e.preventDefault(); e.returnValue = ""; } });
+</script>
+</body>
+</html>

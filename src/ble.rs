@@ -1,8 +1,7 @@
 use crate::config::{
-    ACC_MEASUREMENT_TYPE, ACC_START_CMD, ACC_STOP_CMD, BATTERY_LEVEL_UUID, BLE_MANAGER_TIMEOUT,
-    BLE_SCAN_OP_TIMEOUT, CURRENT_TIME_UUID, CollectorConfig, ECG_MEASUREMENT_TYPE, ECG_START_CMD,
-    ECG_STOP_CMD, FIRMWARE_REV_UUID, HARDWARE_REV_UUID, HR_MEASUREMENT_UUID,
-    MANUFACTURER_NAME_UUID, MODEL_NUMBER_UUID, PMD_CONTROL_UUID, PMD_DATA_UUID,
+    BATTERY_LEVEL_UUID, BLE_MANAGER_TIMEOUT, BLE_SCAN_OP_TIMEOUT, CURRENT_TIME_UUID,
+    CollectorConfig, FIRMWARE_REV_UUID, HARDWARE_REV_UUID, HR_MEASUREMENT_UUID,
+    MANUFACTURER_NAME_UUID, MODEL_NUMBER_UUID, PMD_CONTROL_UUID, PMD_DATA_UUID, PmdStreamSpec,
     SCAN_COMMAND_POLL_INTERVAL, SERIAL_NUMBER_UUID, SOFTWARE_REV_UUID,
 };
 use crate::gatt::{
@@ -221,8 +220,9 @@ pub async fn scan(seconds: u64) -> Result<()> {
 }
 
 pub async fn collect(config: CollectorConfig) -> Result<()> {
-    let lock_path = collector_lock_path(&config.data_dir);
-    let collector_lock = match CollectorProcessLock::acquire(&config.data_dir) {
+    let lock_dir = config.device.lock_dir(&config.data_dir);
+    let lock_path = collector_lock_path(&lock_dir);
+    let collector_lock = match CollectorProcessLock::acquire(&lock_dir) {
         Ok(lock) => {
             eprintln!(
                 "collector_process_lock_acquired path={}",
@@ -245,7 +245,11 @@ pub async fn collect(config: CollectorConfig) -> Result<()> {
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
 
-    let mut writers = CollectorSinks::new(&config.data_dir, &config.target)?;
+    let mut writers = CollectorSinks::new_for_source(
+        &config.data_dir,
+        &config.target,
+        config.device.wal_source(),
+    )?;
     let mut parser = PmdParser::new();
     writers.event(
         "collector_process_lock_acquired",
@@ -765,6 +769,86 @@ where
     }
 }
 
+/// `verity-offline`: connect to the Verity Sense, subscribe PMD control and PS-FTP, and run one
+/// offline-recording action. Takes the Verity collector lock, so it never contends with a running
+/// Verity collector for the sensor. Every exchange is logged to the `arm_verity_offline` WAL.
+pub async fn verity_offline(
+    config: CollectorConfig,
+    args: crate::verity_offline::cli::OfflineArgs,
+) -> Result<()> {
+    let lock_dir = config.device.lock_dir(&config.data_dir);
+    let _lock = CollectorProcessLock::acquire(&lock_dir).context(
+        "the Verity collector owns the sensor: stop it (studio Verity tab) before verity-offline",
+    )?;
+    let mut writers = CollectorSinks::new_for_source(
+        &config.data_dir,
+        &config.target,
+        crate::sink::VERITY_OFFLINE_WAL_SOURCE,
+    )?;
+    writers.event(
+        "verity_offline_session",
+        &format!("action={:?}", args.action),
+    )?;
+    let result = verity_offline_connected(&config, &args, &mut writers).await;
+    if let Err(err) = &result {
+        writers.event("verity_offline_error", &format!("{err:#}"))?;
+    }
+    writers.flush_all()?;
+    result
+}
+
+async fn verity_offline_connected(
+    config: &CollectorConfig,
+    args: &crate::verity_offline::cli::OfflineArgs,
+    writers: &mut CollectorSinks,
+) -> Result<()> {
+    let adapter = default_adapter().await?;
+    let found = find_target(&adapter, config).await?;
+    let peripheral = found.peripheral;
+    writers.set_ble_peripheral_id(Some(&found.id))?;
+    writers.begin_connection();
+    ble_timeout("connect", config.connect_timeout, peripheral.connect_gatt()).await?;
+    writers.event("connected", &format!("peripheral_id={}", found.id))?;
+    let result = async {
+        ble_timeout(
+            "discover GATT services",
+            config.discover_services_timeout,
+            peripheral.discover_services_gatt(),
+        )
+        .await?;
+        let characteristics = peripheral.characteristics_gatt();
+        let pmd_cp = find_ble_char(&characteristics, PMD_CONTROL_UUID)
+            .ok_or_else(|| anyhow!("PMD control characteristic not found"))?;
+        let mtu = find_ble_char(&characteristics, crate::config::PSFTP_MTU_UUID)
+            .ok_or_else(|| anyhow!("PS-FTP characteristic not found"))?;
+        read_device_info(&peripheral, &characteristics, writers, config).await?;
+        let mut notifications = ble_timeout(
+            "notification stream",
+            config.notification_stream_timeout,
+            peripheral.notifications_gatt(),
+        )
+        .await?;
+        subscribe_gatt_logged(&peripheral, &pmd_cp, "pmd_control", writers, config).await?;
+        subscribe_gatt_logged(&peripheral, &mtu, "psftp_mtu", writers, config).await?;
+        let mut link = crate::verity_offline::session::OfflineLink::new(
+            &peripheral,
+            pmd_cp,
+            Some(mtu),
+            &mut notifications,
+            writers,
+            config,
+        );
+        crate::verity_offline::cli::run_action(&mut link, args).await
+    }
+    .await;
+    match timeout(config.cleanup_timeout, peripheral.disconnect_gatt()).await {
+        Ok(Ok(())) => writers.event("disconnect_result", "verity_offline")?,
+        Ok(Err(err)) => writers.event("disconnect_error", &format!("{err:#}"))?,
+        Err(_) => writers.event("disconnect_timeout", "verity_offline")?,
+    }
+    result
+}
+
 async fn run_connected(
     adapter: &Adapter,
     peripheral: &Peripheral,
@@ -943,74 +1027,138 @@ where
     }
 
     // Clear any old stream state. Stop responses are consumed and logged by the
-    // following start-response waits, but stop write failures are logged here.
-    best_effort_write(
-        peripheral,
-        &pmd_cp_char,
-        ECG_STOP_CMD,
-        "pre_start_stop_ecg",
-        writers,
-        config,
-    )
-    .await?;
-    best_effort_write(
-        peripheral,
-        &pmd_cp_char,
-        ACC_STOP_CMD,
-        "pre_start_stop_acc",
-        writers,
-        config,
-    )
-    .await?;
+    // following start-response waits, but stop write failures are logged here. Only online
+    // types are stopped: a stop also ends an offline recording, which must keep running.
+    let mut streams: Vec<PmdStreamSpec> = config.online_streams().to_vec();
+    writers.event(
+        "polar_device",
+        &format!(
+            "{:?} verity_offline={:?}",
+            config.device, config.verity_offline
+        ),
+    )?;
+    for spec in &streams {
+        best_effort_write(
+            peripheral,
+            &pmd_cp_char,
+            spec.stop_cmd,
+            &format!("pre_start_stop_{}", spec.name.to_ascii_lowercase()),
+            writers,
+            config,
+        )
+        .await?;
+    }
     sleep(config.startup_stop_settle).await;
 
-    writers.event(
-        "start_stream",
-        &format!("ecg_cmd={}", hex::encode(ECG_START_CMD)),
-    )?;
-    write_pmd_command_and_wait(
-        peripheral,
-        &pmd_cp_char,
-        &mut notifications,
-        parser,
-        writers,
-        config,
-        PmdCommand {
-            name: "ECG",
-            command: ECG_START_CMD,
-            expected_op: 0x02,
-            measurement_type: ECG_MEASUREMENT_TYPE,
-        },
-    )
-    .await?;
-    sleep(config.startup_between_streams).await;
-    writers.event(
-        "start_stream",
-        &format!("acc_cmd={}", hex::encode(ACC_START_CMD)),
-    )?;
-    write_pmd_command_and_wait(
-        peripheral,
-        &pmd_cp_char,
-        &mut notifications,
-        parser,
-        writers,
-        config,
-        PmdCommand {
-            name: "ACC",
-            command: ACC_START_CMD,
-            expected_op: 0x02,
-            measurement_type: ACC_MEASUREMENT_TYPE,
-        },
-    )
-    .await?;
+    // Keep the on-sensor (offline) recordings running before any online stream starts, so no
+    // online PMD data arrives while their control responses are awaited.
+    let offline = config.offline_streams();
+    if !offline.is_empty() {
+        let mtu_char = find_ble_char(&characteristics, crate::config::PSFTP_MTU_UUID);
+        let mut failed = Vec::new();
+        {
+            let mut link = crate::verity_offline::session::OfflineLink::new(
+                peripheral,
+                pmd_cp_char.clone(),
+                mtu_char,
+                &mut notifications,
+                writers,
+                config,
+            );
+            for spec in offline {
+                if let Err(err) = link.start(spec.start_cmd).await {
+                    let msg = format!("{err:#}");
+                    eprintln!("offline {} recording not running: {msg}", spec.name);
+                    link.log_event(
+                        "verity_offline_backup_failed",
+                        &format!("type={} error={msg}", spec.name),
+                    )?;
+                    failed.push(spec.measurement_type);
+                }
+            }
+        }
+        // A type that cannot record on the sensor is streamed online instead of not at all.
+        for measurement_type in failed {
+            if let Some(spec) = config.online_fallback(measurement_type)
+                && config.verity_offline == crate::config::VerityOfflineMode::Full
+                && !streams
+                    .iter()
+                    .any(|s| s.measurement_type == measurement_type)
+            {
+                writers.event(
+                    "verity_offline_online_fallback",
+                    &format!("type={}", spec.name),
+                )?;
+                best_effort_write(
+                    peripheral,
+                    &pmd_cp_char,
+                    spec.stop_cmd,
+                    &format!("pre_start_stop_{}", spec.name.to_ascii_lowercase()),
+                    writers,
+                    config,
+                )
+                .await?;
+                streams.push(spec);
+            }
+        }
+    }
+
+    // (measurement_type, name, last frame seen, quiet window) for streams under the per-stream
+    // watchdog. The window depends on the stream (see `StreamWatchdog`).
+    let mut watched: Vec<(u8, &'static str, Instant, Duration)> = Vec::new();
+    for (index, spec) in streams.iter().enumerate() {
+        if index > 0 {
+            sleep(config.startup_between_streams).await;
+        }
+        writers.event(
+            "start_stream",
+            &format!(
+                "{}_cmd={}",
+                spec.name.to_ascii_lowercase(),
+                hex::encode(spec.start_cmd)
+            ),
+        )?;
+        let result = write_pmd_command_and_wait(
+            peripheral,
+            &pmd_cp_char,
+            &mut notifications,
+            parser,
+            writers,
+            config,
+            PmdCommand {
+                name: spec.name,
+                command: spec.start_cmd,
+                expected_op: 0x02,
+                measurement_type: spec.measurement_type,
+            },
+        )
+        .await;
+        match result {
+            Ok(()) => {
+                if let Some(window) = config.stream_watchdog(spec.watchdog) {
+                    watched.push((spec.measurement_type, spec.name, Instant::now(), window));
+                }
+            }
+            Err(err) if !spec.required => {
+                let msg = format!("{err:#}");
+                eprintln!("optional PMD stream {} not started: {msg}", spec.name);
+                writers.event(
+                    "optional_stream_start_failed",
+                    &format!("stream={} error={msg}", spec.name),
+                )?;
+            }
+            Err(err) => return Err(err),
+        }
+    }
 
     let mut last_battery = Instant::now();
     let mut last_health = Instant::now();
     let stream_started_at = Instant::now();
     let mut last_notification = stream_started_at;
     let mut last_pmd_notification = stream_started_at;
-    let mut last_ecg_pmd = stream_started_at;
-    let mut last_acc_pmd = stream_started_at;
+    for entry in watched.iter_mut() {
+        entry.2 = stream_started_at;
+    }
     let mut pmd_frames: u64 = 0;
     let mut hr_frames: u64 = 0;
     let mut central_events = ble_timeout(
@@ -1027,11 +1175,25 @@ where
     tokio::pin!(ctrl_c);
     println!("Streaming. Press Ctrl-C to stop this process.");
 
+    // With no online PMD stream (Verity `full` offline mode) only HR notifications arrive:
+    // the any-PMD watchdog is off and the notification watchdog allows for 1 Hz HR jitter.
+    let online_pmd = !streams.is_empty();
+    let notification_window = if online_pmd {
+        config.notification_watchdog
+    } else {
+        config.pmd_long_frame_watchdog
+    };
     loop {
-        let notification_deadline = last_notification + config.notification_watchdog;
+        let notification_deadline = last_notification + notification_window;
         let pmd_deadline = last_pmd_notification + config.pmd_stream_watchdog;
-        let ecg_deadline = last_ecg_pmd + config.pmd_stream_watchdog;
-        let acc_deadline = last_acc_pmd + config.pmd_stream_watchdog;
+        // Earliest per-stream deadline among watched streams (ECG/ACC on H10, PPG/ACC on Verity).
+        let stalest = watched
+            .iter()
+            .min_by_key(|entry| entry.2 + entry.3)
+            .copied();
+        let stream_deadline = stalest
+            .map(|entry| entry.2 + entry.3)
+            .unwrap_or(pmd_deadline);
         tokio::select! {
             // Like notifications.next(), central_events.next() is bounded by the same
             // select-level stream watchdog deadlines rather than a nested timeout.
@@ -1100,10 +1262,12 @@ where
                 )?;
                 if notification.uuid == uuid(PMD_DATA_UUID) {
                     last_pmd_notification = now_instant;
-                    match pmd_measurement_type(&notification.value) {
-                        Some(ECG_MEASUREMENT_TYPE) => last_ecg_pmd = now_instant,
-                        Some(ACC_MEASUREMENT_TYPE) => last_acc_pmd = now_instant,
-                        _ => {}
+                    if let Some(measurement_type) = pmd_measurement_type(&notification.value) {
+                        for entry in watched.iter_mut() {
+                            if entry.0 == measurement_type {
+                                entry.2 = now_instant;
+                            }
+                        }
                     }
                     pmd_frames += 1;
                     parser.handle_pmd_data(now_ns, &notification.value, writers)?;
@@ -1132,25 +1296,21 @@ where
                 )?;
                 break;
             }
-            _ = sleep_until(pmd_deadline) => {
+            _ = sleep_until(pmd_deadline), if online_pmd => {
                 writers.event(
                     "pmd_watchdog_timeout",
                     &format!("no_pmd_for_ms={}", last_pmd_notification.elapsed().as_millis()),
                 )?;
                 break;
             }
-            _ = sleep_until(ecg_deadline) => {
-                writers.event(
-                    "ecg_watchdog_timeout",
-                    &format!("no_ecg_pmd_for_ms={}", last_ecg_pmd.elapsed().as_millis()),
-                )?;
-                break;
-            }
-            _ = sleep_until(acc_deadline) => {
-                writers.event(
-                    "acc_watchdog_timeout",
-                    &format!("no_acc_pmd_for_ms={}", last_acc_pmd.elapsed().as_millis()),
-                )?;
+            _ = sleep_until(stream_deadline), if stalest.is_some() => {
+                if let Some((_, name, last, _)) = stalest {
+                    let name = name.to_ascii_lowercase();
+                    writers.event(
+                        &format!("{name}_watchdog_timeout"),
+                        &format!("no_{name}_pmd_for_ms={}", last.elapsed().as_millis()),
+                    )?;
+                }
                 break;
             }
             _ = tick.tick() => {
@@ -1307,7 +1467,7 @@ where
     }
 }
 
-async fn write_gatt_logged<P>(
+pub(crate) async fn write_gatt_logged<P>(
     peripheral: &P,
     characteristic: &BleCharacteristic,
     payload: &[u8],
@@ -1350,7 +1510,7 @@ where
     }
 }
 
-async fn subscribe_gatt_logged<P>(
+pub(crate) async fn subscribe_gatt_logged<P>(
     peripheral: &P,
     characteristic: &BleCharacteristic,
     reason: &str,
@@ -1547,6 +1707,7 @@ where
         config,
     )
     .await?;
+    parser.note_control_write(command.command);
 
     let deadline = Instant::now() + config.pmd_control_response_timeout;
     loop {
@@ -1666,24 +1827,24 @@ where
     P: GattPeripheral,
 {
     if let Some(ch) = pmd_cp_char {
-        best_effort_write(
-            peripheral,
-            ch,
-            ECG_STOP_CMD,
-            &format!("cleanup_stop_ecg_{reason}"),
-            writers,
-            config,
-        )
-        .await?;
-        best_effort_write(
-            peripheral,
-            ch,
-            ACC_STOP_CMD,
-            &format!("cleanup_stop_acc_{reason}"),
-            writers,
-            config,
-        )
-        .await?;
+        // A deliberate stop (Ctrl-C from the studio) also ends the on-sensor recordings, so their
+        // files are complete and ready to download; any other cleanup leaves them recording.
+        let offline: &[PmdStreamSpec] = if reason == "ctrl_c" {
+            config.offline_streams()
+        } else {
+            &[]
+        };
+        for spec in config.online_streams().iter().chain(offline) {
+            best_effort_write(
+                peripheral,
+                ch,
+                spec.stop_cmd,
+                &format!("cleanup_stop_{}_{reason}", spec.name.to_ascii_lowercase()),
+                writers,
+                config,
+            )
+            .await?;
+        }
     }
 
     let peripheral_id = peripheral.id_string();
@@ -1720,6 +1881,11 @@ async fn stop_scan_quietly(adapter: &Adapter) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{
+        ACC_MEASUREMENT_TYPE, ACC_START_CMD, ACC_STOP_CMD, ECG_MEASUREMENT_TYPE, ECG_START_CMD,
+        ECG_STOP_CMD, GYRO_MEASUREMENT_TYPE, OFFLINE_HR_MEASUREMENT_TYPE, PPG_MEASUREMENT_TYPE,
+        PPI_MEASUREMENT_TYPE, PolarDevice, VerityOfflineMode,
+    };
     use crate::process_lock::CollectorProcessLock;
     use crate::util::uuid;
     use std::sync::{Arc, Mutex};
@@ -3138,6 +3304,198 @@ mod tests {
         result.expect("watchdog exits cleanly");
         assert!(events.contains("acc_watchdog_timeout"));
         assert!(!events.contains("notification_watchdog_timeout"));
+        remove_dir(&base);
+    }
+
+    fn verity_test_config() -> CollectorConfig {
+        let mut config = test_config_gatt();
+        config.device = PolarDevice::Verity;
+        config.verity_offline = VerityOfflineMode::Off;
+        config.pmd_long_frame_watchdog = Duration::from_millis(100);
+        config
+    }
+
+    fn offline_start_response(measurement_type: u8, error_code: u8) -> BleNotification {
+        pmd_control_notification(measurement_type | 0x80, error_code)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn verity_backup_mode_records_ppi_and_hr_offline_before_streaming_online() {
+        let mut config = verity_test_config();
+        config.verity_offline = VerityOfflineMode::Backup;
+        let central = FakeCentral::default();
+        let mut script = vec![
+            offline_start_response(PPI_MEASUREMENT_TYPE, 0),
+            offline_start_response(OFFLINE_HR_MEASUREMENT_TYPE, 0),
+            pmd_control_notification(PPG_MEASUREMENT_TYPE, 0),
+            pmd_control_notification(ACC_MEASUREMENT_TYPE, 0),
+            pmd_control_notification(GYRO_MEASUREMENT_TYPE, 0),
+        ];
+        let startup = script.len();
+        for i in 1..=20 {
+            script.push(ppg_notification());
+            if i % 5 == 0 {
+                script.push(acc_notification());
+            }
+        }
+        let peripheral = FakeGattPeripheral::new(base_characteristics(), paced(script, startup));
+
+        let (result, events, base) =
+            run_fake_connection("verity_backup", &central, &peripheral, &config).await;
+        result.expect("stream ends cleanly");
+        assert!(events.contains("verity_offline_started"), "{events}");
+        assert!(
+            events.contains("type=PPI") && events.contains("type=HR"),
+            "{events}"
+        );
+        // The pre-start stop would end the offline PPI recording: online types only.
+        assert!(events.contains("pre_start_stop_ppg"), "{events}");
+        assert!(!events.contains("pre_start_stop_ppi"), "{events}");
+        assert!(!events.contains("verity_offline_backup_failed"), "{events}");
+        assert!(events.contains("notification_stream_ended"), "{events}");
+        let offline_at = events.find("verity_offline_started").unwrap();
+        let online_at = events.find("pmd_stream_start_confirmed").unwrap();
+        assert!(
+            offline_at < online_at,
+            "offline starts must precede online streams"
+        );
+        remove_dir(&base);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn verity_full_mode_streams_a_type_online_when_its_offline_start_fails() {
+        let mut config = verity_test_config();
+        config.verity_offline = VerityOfflineMode::Full;
+        let central = FakeCentral::default();
+        let mut script = vec![
+            offline_start_response(PPG_MEASUREMENT_TYPE, 14), // disk full
+            offline_start_response(ACC_MEASUREMENT_TYPE, 0),
+            offline_start_response(PPI_MEASUREMENT_TYPE, 0),
+            offline_start_response(OFFLINE_HR_MEASUREMENT_TYPE, 0),
+            pmd_control_notification(PPG_MEASUREMENT_TYPE, 0), // online fallback
+        ];
+        let startup = script.len();
+        script.extend((0..20).map(|_| ppg_notification()));
+        let peripheral = FakeGattPeripheral::new(base_characteristics(), paced(script, startup));
+
+        let (result, events, base) =
+            run_fake_connection("verity_full_fallback", &central, &peripheral, &config).await;
+        result.expect("stream ends cleanly");
+        assert!(events.contains("verity_offline_backup_failed"), "{events}");
+        assert!(events.contains("disk full"), "{events}");
+        assert!(
+            events.contains("verity_offline_online_fallback"),
+            "{events}"
+        );
+        assert!(events.contains("stream=PPG"), "{events}");
+        assert!(!events.contains("watchdog_timeout"), "{events}");
+        remove_dir(&base);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn verity_full_mode_runs_on_hr_notifications_alone() {
+        let mut config = verity_test_config();
+        config.verity_offline = VerityOfflineMode::Full;
+        let central = FakeCentral::default();
+        let mut script = vec![
+            offline_start_response(PPG_MEASUREMENT_TYPE, 0),
+            offline_start_response(ACC_MEASUREMENT_TYPE, 0),
+            offline_start_response(PPI_MEASUREMENT_TYPE, 0),
+            offline_start_response(OFFLINE_HR_MEASUREMENT_TYPE, 0),
+        ];
+        let startup = script.len();
+        script.extend((0..30).map(|_| hr_notification()));
+        let peripheral = FakeGattPeripheral::new(base_characteristics(), paced(script, startup));
+
+        let (result, events, base) =
+            run_fake_connection("verity_full_hr_only", &central, &peripheral, &config).await;
+        result.expect("stream ends cleanly");
+        assert!(!events.contains("watchdog_timeout"), "{events}");
+        assert!(
+            !events.contains("start_stream"),
+            "no online PMD stream in full mode: {events}"
+        );
+        assert!(events.contains("notification_stream_ended"), "{events}");
+        remove_dir(&base);
+    }
+
+    fn verity_startup_success_notifications() -> Vec<BleNotification> {
+        [
+            PPG_MEASUREMENT_TYPE,
+            ACC_MEASUREMENT_TYPE,
+            GYRO_MEASUREMENT_TYPE,
+            PPI_MEASUREMENT_TYPE,
+        ]
+        .into_iter()
+        .map(|measurement_type| pmd_control_notification(measurement_type, 0))
+        .collect()
+    }
+
+    fn ppg_notification() -> BleNotification {
+        notification(
+            PMD_DATA_UUID,
+            &pmd_frame(PPG_MEASUREMENT_TYPE, 1_000_000_000, 0, true, &[0; 12]),
+        )
+    }
+
+    /// PPG every 10 ms (inside the 20 ms standard window); ACC every `acc_every` PPG frames.
+    fn verity_stream(acc_every: Option<usize>, frames: usize) -> Vec<BleNotification> {
+        let mut out = verity_startup_success_notifications();
+        for i in 1..=frames {
+            out.push(ppg_notification());
+            if acc_every.is_some_and(|n| i % n == 0) {
+                out.push(acc_notification());
+            }
+        }
+        out
+    }
+
+    fn paced(
+        notifications: Vec<BleNotification>,
+        startup: usize,
+    ) -> std::pin::Pin<Box<dyn futures::Stream<Item = BleNotification> + Send>> {
+        Box::pin(stream::iter(notifications.into_iter().enumerate()).then(
+            move |(i, notification)| async move {
+                if i >= startup && notification.value.first() != Some(&ACC_MEASUREMENT_TYPE) {
+                    sleep(Duration::from_millis(10)).await;
+                }
+                notification
+            },
+        ))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn verity_acc_frames_longer_than_standard_window_do_not_reconnect() {
+        // Resting Verity ACC frames last ~2 s, longer than the 2 s standard window that used to
+        // reconnect the sensor at rest. Here ACC arrives every 60 ms: past the 20 ms standard
+        // window, inside the 100 ms long-frame window. The connection must run until the
+        // notification stream ends, not end on a watchdog.
+        let config = verity_test_config();
+        let central = FakeCentral::default();
+        let notifications = paced(verity_stream(Some(6), 60), 4);
+        let peripheral = FakeGattPeripheral::new(base_characteristics(), notifications);
+
+        let (result, events, base) =
+            run_fake_connection("verity_long_acc", &central, &peripheral, &config).await;
+        result.expect("stream ends cleanly");
+        assert!(events.contains("notification_stream_ended"), "{events}");
+        assert!(!events.contains("watchdog_timeout"), "{events}");
+        remove_dir(&base);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn verity_acc_watchdog_still_fires_when_acc_stops() {
+        let config = verity_test_config();
+        let central = FakeCentral::default();
+        let notifications = paced(verity_stream(None, 60), 4);
+        let peripheral = FakeGattPeripheral::new(base_characteristics(), notifications);
+
+        let (result, events, base) =
+            run_fake_connection("verity_acc_stall", &central, &peripheral, &config).await;
+        result.expect("watchdog exits cleanly");
+        assert!(events.contains("acc_watchdog_timeout"), "{events}");
+        assert!(!events.contains("ppg_watchdog_timeout"), "{events}");
+        assert!(!events.contains("notification_stream_ended"), "{events}");
         remove_dir(&base);
     }
 

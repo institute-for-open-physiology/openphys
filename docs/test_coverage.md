@@ -572,24 +572,74 @@ exercise all three annotation stages, interpretation, report rendering and the
 browser check. No collector, runtime or hardware change: `scripts/check.sh`,
 Rust coverage and the live H10 smoke test remain exempt.
 
-## Experimental BP5S cuff scripts exemption (30 Sep 2026)
+## iHealth BP5S feasibility experiment
 
-`experiments/ihealth_bp5s/` is a Python feasibility experiment outside the Rust collector and outside
-`scripts/coverage.sh`. Its protocol core (framing, identify crypto, pressure scale) is covered by the
-deterministic replay tests in `experiments/ihealth_bp5s/test_bp5s.py` against a recorded, accepted
-handshake. BLE session handling, the analysis and the report builder were validated live
-(`docs/ihealth_bp5s_feasibility_20260930.md`). If the cuff is integrated into the collector, it must
-meet the normal Rust coverage gate.
+The original BP5S work was a Python feasibility experiment that was not published with this
+repository. It is superseded by the Rust integration below, which meets the normal coverage gate.
+Its findings are summarised in `docs/ihealth_bp5s.md`.
 
-## Experimental SCG ejection-timing analysis exemption (1 Oct 2026)
+## SCG ejection-timing analysis
 
-`experiments/scg_lvet/` is offline research analysis in Python, outside the Rust collector and outside
-`scripts/coverage.sh`. Its core (`scg_core.py`: polarity choice, QRS-energy gate, beat guards, posture,
-cross-correlation shift, feature tracking, end-to-end segment processing) is covered by synthetic tests in
-`experiments/scg_lvet/test_scg_core.py`. The generalised extractor was regression-checked against the
-30 Sep 2026 sums (identical with the new gate off). Data adapters, fetchers and the report builder are
-validated by running them on the real datasets and by a misaligned-accelerometer negative control
-(`docs/scg_population_reproducibility_20261001.md`). Not collector code; no runtime coverage gate applies.
+Offline research analysis of H10 accelerometer data (seismocardiography, left-ventricular ejection
+timing). It is not collector code and is not part of this repository; no runtime coverage gate
+applies.
+
+## Concept2 PM5 and iHealth BP5S collectors
+
+Both devices write raw capture to the WAL (`source=rower_pm5`, `source=arm_bp5s`) and are derived
+by the archiver. All tests are deterministic. The fake PM5 is a scripted HID device that frames its
+replies with the real CSAFE encoder. The fake cuff computes its half of the identify handshake from
+the product key. Session tests replay the WAL they wrote through the same derivers the archiver
+uses. One ignored test (`BP5S_GOLDEN_HANDSHAKE=... cargo test recorded_handshake_matches --
+--include-ignored`) checks the port byte for byte against a handshake recorded from a real cuff,
+which stays outside git; it passes.
+
+`scripts/coverage.sh` line coverage of the new code:
+
+| file | lines |
+|---|---|
+| `src/pm5/csafe.rs` | 99.3% |
+| `src/pm5/derive.rs` | 99.4% |
+| `src/pm5/collector.rs` | 85.7% |
+| `src/pm5/live.rs` | 76.5% |
+| `src/bp5s/protocol.rs` | 94.1% |
+| `src/bp5s/derive.rs` | 100% |
+| `src/bp5s/session.rs` | 67.4% |
+| `src/source_wal.rs` | 92.2% |
+| `src/archive_devices.rs` | 97.4% |
+
+Overall: 88.69% (37,618 lines).
+
+Platform-boundary exemptions, the same policy as the H10 BLE adapter:
+
+- `HidApiOpener` / `HidDeviceLink` and `collect()` in `src/pm5/collector.rs`: hidapi enumeration
+  and the Tokio/Ctrl-C wrapper. The poll loop, pacing, force drain, STROKESTATS reads, idle
+  de-duplication and reconnect supervisor are tested against the fake PM5.
+- `find_cuff`, `connect`, `disconnect`, `BtleTransport` and `run()` in `src/bp5s/session.rs`:
+  btleplug scan, connect, subscribe and write. Identify, clock, memory, measure, STOP-on-abandon,
+  write errors and stop requests are tested through `run_action` against the fake cuff.
+- `run()` / `events()` in `src/pm5/live.rs`: the axum server and SSE loop. The WAL tail, derivation,
+  batching and snapshot are tested directly; the page script passes `node --check` in
+  `scripts/check_dashboard_js.sh`.
+
+These boundaries need live hardware: before relying on a change there, run `collect-pm5` with
+a few strokes rowed and one `bp5s measure`.
+
+## Studio (`src/studio/`)
+
+Deterministic tests cover the supervisor (output capture, exit status, SIGINT stop without
+restart, restart back-off) with `/bin/sh` children, the seca journal tail (frame decoding,
+block-counter gaps, partial last line, display decimation) and the BP5S WAL tail (raw frames,
+waveform, reading, battery, snapshot) against a WAL written with the fake cuff's frames, and the
+BP measurement loop (start-to-start interval, no overlapping sessions, nothing started after stop)
+with a stand-in session script. The page
+script passes `node --check` in `scripts/check_dashboard_js.sh`. `bp5s_demo_session` (ignored)
+writes a synthetic measurement for checking the page by eye.
+
+Exemptions: the axum routes, SSE loops and `run()` in `src/studio/mod.rs`, which only wire the
+tested parts to HTTP and to the existing collectors. Before relying on a change there, run
+`scripts/studio.sh` with the devices attached: an H10 connection, a few PM5 strokes, a short seca
+capture and one BP5S measurement.
 
 ## seca Android receive/archive pipeline — 21 October 2026
 

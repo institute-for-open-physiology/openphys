@@ -995,7 +995,7 @@ fn read_critical_wal_from_header(
         .with_context(|| format!("read critical WAL fallback {}", file.path.display()))
 }
 
-fn read_wal_records_incremental(
+pub(crate) fn read_wal_records_incremental(
     path: &Path,
     mode: WalReadMode,
     processed_offsets_by_segment: &HashMap<Uuid, u64>,
@@ -1675,6 +1675,9 @@ fn route_live_wal_record(
                 sink.battery(sink.current_meta.collector_unix_ns, *level, &body.reason)?;
             }
         }
+        WalBody::GattWriteRequest(body) => {
+            note_live_pmd_control_write(body, parser)?;
+        }
         WalBody::RssiSample(body) => {
             sink.health(
                 sink.current_meta.collector_unix_ns,
@@ -2312,7 +2315,26 @@ fn process_history_record(
                 sink.battery(sink.current_meta.collector_unix_ns, *level, &body.reason)?;
             }
         }
+        WalBody::GattWriteRequest(body) => {
+            note_live_pmd_control_write(body, parser)?;
+        }
         _ => {}
+    }
+    Ok(())
+}
+
+/// Start commands written to the PMD control point carry the stream's sample rate.
+fn note_live_pmd_control_write(
+    body: &crate::wal::GattWriteRequestBody,
+    parser: &mut PmdParser,
+) -> Result<()> {
+    if body
+        .characteristic_uuid
+        .eq_ignore_ascii_case(PMD_CONTROL_UUID)
+    {
+        let payload =
+            decode_payload_b64(&body.payload_b64, body.payload_len, "gatt_write_request")?;
+        parser.note_control_write(&payload);
     }
     Ok(())
 }

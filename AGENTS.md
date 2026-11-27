@@ -1,5 +1,51 @@
 # OpenPhys agent instructions
 
+## Before doing project work
+
+1. Read `PROJECT_LOG.md` (session memory: findings, decisions, experiments, open risks).
+2. Check `git status --short`.
+3. Do not overwrite or mix with another agent's or session's uncommitted work.
+4. If work is non-trivial, document the proposal under `docs/` and link it from `PROJECT_LOG.md`
+   before coding.
+
+## Project log
+
+Record important findings, decisions, implementation progress, experiment and live-test results,
+collector stops/restarts and unresolved risks in `PROJECT_LOG.md`. Use one dated heading per
+calendar day and append to it if it already exists:
+
+```md
+## Session 1 November 2026
+```
+
+The log is committed, so it is public and every rule under "This repository is public" applies to
+it. Write it
+as an engineering record: transports, rates, counts, loss percentages, code paths and decisions.
+The dated session heading is allowed (maintainer decision); finer timing is not.
+Do not record anyone's health findings or symptoms, clock times of recordings, capture directory
+names with timestamps, device serials or port names, or absolute paths. Keep private context
+(what a person felt or what their ECG showed) in ignored local notes under `data/`.
+
+## Writing for people
+
+Expand every acronym the first time it appears in each message to the maintainer, document, log
+entry, commit message and pull request, e.g. "PPI (pulse-to-pulse interval)", "PPG
+(photoplethysmography)". This includes common ones (ECG, BLE, WAL, PMD, USB). Code identifiers,
+file names and quoted log output stay as they are.
+
+## Live tests
+
+Agents may briefly stop or take over a collector (H10, seca, PM5, BP5S) for a short live test
+without asking first, when that is useful for development.
+
+- Keep interruptions short; stop collectors through the studio API, not by killing processes the
+  supervisor will restart.
+- If a collector was running before the test, restart it afterwards unless there is a good reason
+  not to, and say why in the log.
+- Record live tests, restarts and notable sensor-control experiments in `PROJECT_LOG.md`.
+- Ask first for longer experiments, overnight disruption, destructive pairing changes, or anything
+  likely to materially affect valuable data collection.
+
 ## This repository is public
 
 Everything committed here is published to the world, together with its full git history. A commit
@@ -53,6 +99,13 @@ Secrets belong in the environment or a secret manager, and CI secrets in GitHub 
 Code must read them from configuration, never contain defaults that are real values. If a secret is
 ever committed, treat it as compromised: tell a maintainer and rotate it. Removing the commit is not
 enough.
+
+**Exception (maintainer decision): vendor protocol constants.** The iHealth BP5S identify key
+(`BP5S_PRODUCT_KEY`) and the SDK key seed (`SDK_KEY_SEED`) in `src/bp5s/protocol.rs` are committed on
+purpose. They come from iHealth's public SDK, are the same for every BP5S and are not credentials of
+this project or of any user; `scripts/ihealth_resolve_keys.py` reproduces them from the public SDK.
+This exception covers only those vendor-wide constants. Keys, tokens or identifiers tied to a
+particular device, account or deployment are still never committed.
 
 ### Before every commit or push
 

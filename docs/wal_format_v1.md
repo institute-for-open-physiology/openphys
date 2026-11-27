@@ -16,6 +16,8 @@ This document freezes the on-disk WAL segment format, payload schema, path rules
 - `source=chest_h10` is owned by `training_sensors collect` under the collector lock.
 - `source=manual_events` is owned by `training_sensors live` under the manual-events writer lock.
 - `source=iphone_manual_events` is reserved for future phone/import tooling under its own writer lock.
+- `source=rower_pm5` is owned by `training_sensors collect-pm5` (Concept2 PM5 over USB, `docs/concept2_pm5.md`).
+- `source=arm_bp5s` is owned by `training_sensors bp5s` (iHealth BP5S over BLE, `docs/ihealth_bp5s.md`).
 
 ## 2. Segment header layout
 
@@ -614,6 +616,42 @@ PS-FTP traffic is also captured through normal GATT write/notification records. 
 
 For future phone events under `source=iphone_manual_events`, `event_unix_ns` is the phone tap time when available, `collector_unix_ns` is the server/import receive/write time, and `dedupe_key` must be stable across retries. The default dedupe key is `event_id`. `event_monotonic_ns` is nullable for offline phone imports or manual backfills when no meaningful monotonic epoch is available; if present for phone data it is scoped to the phone/import event source, not to the server writer epoch.
 
+### USB-HID exchanges
+
+#### `usb_hid_transaction`
+
+One host-initiated USB-HID request/response exchange (Concept2 PM5 CSAFE). Integers only.
+
+```json
+{
+  "operation_id": "12345678-1234-4234-8234-123456789abc",
+  "tick_seq": 4021,
+  "command": "forceplot",
+  "report_id": 2,
+  "request_monotonic_ns": 987100000,
+  "request_b64": "AvEaA2sBIFPy",
+  "request_len": 9,
+  "response_status": "ok",
+  "response_b64": "AvEBGiNrIQYUAHgAWgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAELy",
+  "response_len": 42,
+  "response_read_len": 122,
+  "suppressed_identical_before": 0
+}
+```
+
+- `request_*` is the HID output report written and `response_*` the HID input report read, each up
+  to and including the CSAFE stop flag `0xF2`. The zero padding of the fixed-size report is
+  dropped; `response_read_len` is the byte count the OS returned. When no stop flag is present the
+  whole buffer is kept.
+- `response_status`: `ok`, `timeout` (no report before the read timeout; empty response) or
+  `frame_error` (bad framing or checksum; bytes kept).
+- `collector_unix_ns` / `collector_monotonic_ns` are taken when the read returned.
+- `tick_seq` is the collector loop tick; scalar reads issued in the same tick share it.
+- `suppressed_identical_before` counts identical idle replies to the same command that were not
+  written since the previous record for that command.
+- `command` names: `status`, `serial`, `version`, `forceplot`, `strokestats`, `power`, `cadence`,
+  `heart_rate`, `drag_factor`, `work_time`, `work_distance`, `workout_state`, `stroke_state`.
+
 ## 8. Raw capture coverage checklist
 
 A v1 H10 collector WAL implementation must emit enough records to cover:
@@ -651,7 +689,7 @@ Base layout:
 
 For `source=chest_h10`, the mandatory process lock is `{data_dir}/collector.lock`; the collector is the only writer/recovery owner for that source. Source-level `writer.lock` is optional for H10 in v1 but must not replace the collector lock.
 
-For `source=manual_events` and `source=iphone_manual_events`, the mandatory writer lock is:
+For `source=manual_events`, `source=iphone_manual_events`, `source=rower_pm5` and `source=arm_bp5s`, the mandatory writer lock is:
 
 ```text
 {data_dir}/wal/participant_id={participant_id}/source={source}/writer.lock
