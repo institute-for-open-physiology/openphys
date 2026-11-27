@@ -100,6 +100,13 @@ Code must read them from configuration, never contain defaults that are real val
 ever committed, treat it as compromised: tell a maintainer and rotate it. Removing the commit is not
 enough.
 
+**Exception (maintainer decision): vendor protocol constants.** The iHealth BP5S identify key
+(`BP5S_PRODUCT_KEY`) and the SDK key seed (`SDK_KEY_SEED`) in `src/bp5s/protocol.rs` are committed on
+purpose. They come from iHealth's public SDK, are the same for every BP5S and are not credentials of
+this project or of any user; `scripts/ihealth_resolve_keys.py` reproduces them from the public SDK.
+This exception covers only those vendor-wide constants. Keys, tokens or identifiers tied to a
+particular device, account or deployment are still never committed.
+
 ### Before every commit or push
 
 1. Review the full staged diff (`git diff --cached`), not only the files you meant to change.
