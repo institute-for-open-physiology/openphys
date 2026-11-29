@@ -2,6 +2,11 @@
 
 OpenPhys is an open source project focused on research-grade cardiac and physiology monitoring using a variety of (usually inexpensive) wearable sensors.
 
+<p align="center">
+  <img src="ios/images/now.png" alt="Live heart rate and ECG" width="30%">
+  <img src="ios/images/history.png" alt="Recording history" width="30%">
+</p>
+
 OpenPhys is suitable for affiliated and independent researchers.
 
 OpenPhys can be used to research:
