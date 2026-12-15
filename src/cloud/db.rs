@@ -1460,16 +1460,15 @@ impl CloudDb {
                 bail!("installation is revoked");
             }
         }
-        for (source_seq, record_id, _) in records {
+        for (source_seq, record_id, checksum) in records {
             let conflict = connection
                 .query_row(
-                    "SELECT source_seq,record_id FROM ingest_records \
-                     WHERE user_id=?1 AND (installation_id=?2 AND source_seq=?3 OR record_id=?4) LIMIT 1",
+                    "SELECT source_seq,record_id FROM ingest_records WHERE user_id=?1 AND (installation_id=?2 AND source_seq=?3 OR record_id=?4) AND NOT (source_seq=?3 AND record_id=?4 AND checksum=?5) LIMIT 1",
                     params![
                         user_id.to_string(),
                         installation_id.to_string(),
                         source_seq,
-                        record_id.to_string()
+                        record_id.to_string(), checksum
                     ],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
                 )
@@ -1654,7 +1653,7 @@ impl CloudDb {
             )?;
                 for (source_seq, record_id, checksum) in batch.records {
                     transaction.execute(
-                "INSERT INTO ingest_records(user_id,installation_id,source_seq,record_id,checksum,batch_id) \
+                "INSERT OR IGNORE INTO ingest_records(user_id,installation_id,source_seq,record_id,checksum,batch_id) \
                  VALUES (?1,?2,?3,?4,?5,?6)",
                 params![
                     batch.user_id.to_string(),
