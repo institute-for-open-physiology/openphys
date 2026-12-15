@@ -1600,6 +1600,10 @@ mod tests {
         assert_eq!(first.durably_committed_through_seq, 0);
         let duplicate = ingest_fixture(&store, &user, request.clone()).unwrap();
         assert_eq!(duplicate.accepted_records, 0);
+        let mut reenrolled = request.clone();
+        reenrolled.installation_id = Uuid::new_v4();
+        reenrolled.batch_id = Uuid::new_v4();
+        ingest_fixture(&store, &user, reenrolled).unwrap();
 
         let path = store.current_wal_path(user.id).unwrap();
         let read = read_wal_records(&path, WalReadMode::Strict).unwrap();
