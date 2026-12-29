@@ -27,10 +27,9 @@ The optional Apple Watch app mirrors your iPhone readings and requires watchOS 1
 Install Xcode with the iOS and watchOS platforms. Run these commands from the repository root.
 
 ```sh
-brew install xcodegen
+ios/ci_scripts/ci_post_clone.sh
 swift test --package-path ios/H10Kit
-xcodegen generate --spec ios/project.yml
-open ios/TrainingSensors.xcodeproj
+open ios/OpenPhys.xcworkspace
 ```
 
 For device builds, select your signing team for both targets and enable Developer Mode on each device.

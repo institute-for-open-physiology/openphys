@@ -15,7 +15,7 @@ jobs:
   upload:
     name: Upload to TestFlight
     needs: test
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     concurrency: ios-testflight
     env:
@@ -26,9 +26,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Generate the Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate --spec ios/project.yml
+        run: ios/ci_scripts/ci_post_clone.sh
 
       - name: Install asc
         uses: rudrankriyam/setup-asc@v1.0.2
@@ -63,7 +61,8 @@ jobs:
 
           app=6822434750
           number=$(asc builds next-build-number --app "$app" | jq -er .nextBuildNumber)
-          xcodebuild archive -scheme TrainingSensors -archivePath OpenPhys.xcarchive \
+          xcodebuild archive -workspace OpenPhys.xcworkspace -scheme TrainingSensors \
+            -archivePath OpenPhys.xcarchive \
             -destination 'generic/platform=iOS' "${signing[@]}" \
             DEVELOPMENT_TEAM="${APPLE_TEAM_ID:?}" CURRENT_PROJECT_VERSION="$number"
 
