@@ -56,17 +56,24 @@ jobs:
           printf '%s' "${ASC_PRIVATE_KEY:?}" > "$ASC_PRIVATE_KEY_PATH"
           unset ASC_PRIVATE_KEY
 
-          number=$(asc builds next-build-number --app 6822434750 | jq -er .nextBuildNumber)
+          signing=(-allowProvisioningUpdates
+            -authenticationKeyPath "$ASC_PRIVATE_KEY_PATH"
+            -authenticationKeyID "${ASC_KEY_ID:?}"
+            -authenticationKeyIssuerID "${ASC_ISSUER_ID:?}")
+
+          app=6822434750
+          number=$(asc builds next-build-number --app "$app" | jq -er .nextBuildNumber)
           xcodebuild archive -scheme TrainingSensors -archivePath OpenPhys.xcarchive \
-            -destination 'generic/platform=iOS' -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_PRIVATE_KEY_PATH" \
-            -authenticationKeyID "${ASC_KEY_ID:?}" \
-            -authenticationKeyIssuerID "${ASC_ISSUER_ID:?}" \
+            -destination 'generic/platform=iOS' "${signing[@]}" \
             DEVELOPMENT_TEAM="${APPLE_TEAM_ID:?}" CURRENT_PROJECT_VERSION="$number"
 
-          asc xcode export --archive-path OpenPhys.xcarchive --wait \
-            --xcodebuild-flag=-allowProvisioningUpdates |
-            jq -er 'select(.processing_state == "VALID") | .build_id | select(length > 0)' > build-id
+          asc xcode export-options generate --archive-path OpenPhys.xcarchive \
+            --destination upload --output-path ExportOptions.plist
+          xcodebuild -exportArchive -archivePath OpenPhys.xcarchive \
+            -exportPath export -exportOptionsPlist ExportOptions.plist "${signing[@]}"
+
+          asc builds wait --app "$app" --build-number "$number" --platform IOS \
+            --fail-on-invalid --timeout 15m | jq -er '.buildId | select(length > 0)' > build-id
 
       - name: Save the build ID for external testing
         uses: actions/upload-artifact@v4
