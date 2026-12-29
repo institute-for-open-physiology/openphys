@@ -13,7 +13,7 @@ Record Polar H10 ECG, motion, and heart rate on your iPhone.
 
 Needs iOS 17+, a Polar H10, and [SideStore](https://docs.sidestore.io/docs/installation/install).
 
-1. Download the IPA from this repository's [Releases](https://github.com/institute-for-open-physiology/openphys/releases) to Files.
+1. Download the `iphone-package` artifact from [iOS tests](https://github.com/institute-for-open-physiology/openphys/actions/workflows/ios.yml) and extract the IPA in Files.
 2. In SideStore, tap **My Apps > +** and choose it.
 3. Open **Training Sensors**, allow Bluetooth, wet the strap pads, and wear the H10. Recording starts automatically.
 
@@ -47,9 +47,18 @@ open TrainingSensors.xcodeproj
 <details>
 <summary>Publish to TestFlight</summary>
 
-Create the app in App Store Connect using your own bundle ID, and set `APP_BUNDLE_IDENTIFIER` in `project.yml` to match.
+Push a commit to `internal` to share it with internal testers.
+The [Internal Testers workflow](../.github/workflows/internal.yml) tests the apps and uploads a numbered build.
+You can also run it manually on a branch.
 
-Use a GitHub repo you control. Its default branch must contain this workflow. Add these repository secrets:
+After testing, fast-forward `external` to the same commit.
+The [External Testers workflow](../.github/workflows/external.yml) submits that build for beta review.
+A merge commit needs its own internal build.
+
+The internal group must receive all builds automatically.
+The external group name must match `--group` in the workflow.
+
+These Actions secrets are required.
 
 | Secret | Value |
 |---|---|
@@ -60,8 +69,6 @@ Use a GitHub repo you control. Its default branch must contain this workflow. Ad
 | `ASC_ISSUER_ID` | API key issuer ID |
 | `ASC_PRIVATE_KEY` | Downloaded `.p8` contents |
 
-In **Actions > iOS build and release > Run workflow**, select `ios-client` and enable **Upload iPhone and Watch apps to TestFlight**. Tests run before upload; export uses Apple cloud distribution signing. Increase the build number in `project.yml` for each new upload.
-
 To upload from a Mac signed into Xcode instead, run from the repository root:
 
 ```sh
@@ -70,14 +77,14 @@ uv run --no-project python ios/scripts/testflight.py --team YOURTEAMID --upload
 
 Use your ten-character Team ID. This archives and uploads both iPhone and Watch apps with Apple distribution signing. Omit `--upload` to export locally into `ios/dist/TestFlight/`.
 
-Add the uploaded build to a TestFlight group in App Store Connect. External testers need beta review before you can share an invitation.
+A manual Mac upload needs manual external distribution in App Store Connect.
 
 </details>
 
 <details>
 <summary>Package and test</summary>
 
-CI tests and builds iPhone and Watch apps. Branch builds produce an IPA; new version/build numbers in `project.yml` publish [Releases](https://github.com/institute-for-open-physiology/openphys/releases) when merged into `main`.
+The [iOS tests](../.github/workflows/ios.yml) save the iPhone package as a workflow artifact.
 
 Package from the repository root. Needs a Mac with Xcode, XcodeGen, and uv:
 

@@ -1,0 +1,57 @@
+name: Internal Testers
+
+on:
+  push:
+    branches: [internal]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ios.yml
+
+  upload:
+    name: Upload to TestFlight
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 45
+    concurrency: ios-testflight
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Install asc
+        uses: rudrankriyam/setup-asc@v1.0.2
+        with:
+          version: '7.23.1'
+
+      - name: Import the signing certificate
+        uses: apple-actions/import-codesign-certs@v7.2.0
+        with:
+          p12-file-base64: ${{ secrets.APPLE_SIGNING_P12_BASE64 }}
+          p12-password: ${{ secrets.APPLE_SIGNING_PASSWORD }}
+
+      - name: Number, sign and upload both apps
+        working-directory: ios
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: bash scripts/upload.sh
+
+      - name: Save the build ID for external testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-${{ github.sha }}
+          path: ios/dist/build-id
+          if-no-files-found: error
+          retention-days: 90

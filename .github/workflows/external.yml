@@ -1,0 +1,47 @@
+name: External Testers
+
+on:
+  push:
+    branches: [external]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  submit:
+    name: Submit the tested build
+    runs-on: ubuntu-latest
+    concurrency: ios-external
+    timeout-minutes: 10
+
+    steps:
+      - name: Find the internal build for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run=$(gh run list \
+            --workflow internal.yml \
+            --commit "$GITHUB_SHA" \
+            --status success \
+            --limit 2 --json databaseId \
+            --jq 'if length == 1 then .[0].databaseId else error("Expected one internal build for this commit") end')
+
+          gh run download "$run" --name "testflight-$GITHUB_SHA"
+
+      - name: Install asc
+        uses: rudrankriyam/setup-asc@v1.0.2
+        with:
+          version: '7.23.1'
+
+      - name: Add to Testers and submit for review
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          asc builds add-groups \
+            --build-id "$(cat build-id)" \
+            --group Testers \
+            --submit --confirm
