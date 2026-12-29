@@ -2,7 +2,7 @@ name: iOS / Deploy to internal testers
 
 on:
   push:
-    branches: [internal]
+    branches: [internal-testers]
   workflow_dispatch:
 
 permissions:

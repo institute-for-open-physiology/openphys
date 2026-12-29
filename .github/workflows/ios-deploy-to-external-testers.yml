@@ -2,7 +2,7 @@ name: iOS / Deploy to external testers
 
 on:
   push:
-    branches: [external]
+    branches: [external-testers]
 
 permissions:
   actions: read

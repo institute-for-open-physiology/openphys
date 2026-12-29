@@ -47,11 +47,11 @@ open TrainingSensors.xcodeproj
 <details>
 <summary>Publish to TestFlight</summary>
 
-Push a commit to `internal` to share it with internal testers.
+Push a commit to `internal-testers` to share it with internal testers.
 The [iOS / Deploy to internal testers](../.github/workflows/ios-deploy-to-internal-testers.yml) workflow tests the apps and uploads a numbered build.
 You can also run it manually on a branch.
 
-After testing, fast-forward `external` to the same commit.
+After testing, fast-forward `external-testers` to the same commit.
 The [iOS / Deploy to external testers](../.github/workflows/ios-deploy-to-external-testers.yml) workflow submits that build for beta review.
 A merge commit needs its own internal build.
 
