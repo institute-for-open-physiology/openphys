@@ -1,4 +1,4 @@
-name: Deploy iOS to internal testers
+name: iOS / Deploy to internal testers
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    uses: ./.github/workflows/ci-ios.yml
+    uses: ./.github/workflows/ios-test-and-build.yml
 
   upload:
     name: Upload to TestFlight

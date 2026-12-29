@@ -1,4 +1,4 @@
-name: Deploy iOS to external testers
+name: iOS / Deploy to external testers
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           run=$(gh run list \
-            --workflow deploy-ios-internal.yml \
+            --workflow ios-deploy-to-internal-testers.yml \
             --commit "$GITHUB_SHA" \
             --status success \
             --limit 2 --json databaseId \
