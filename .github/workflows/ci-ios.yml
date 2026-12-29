@@ -1,4 +1,4 @@
-name: iOS tests
+name: Test and build iOS
 
 on:
   push:
@@ -9,9 +9,9 @@ on:
       - '!ios/images/**'
       - 'shared/**'
       - 'scripts/mobile_contract.py'
-      - '.github/workflows/ios.yml'
-      - '.github/workflows/internal.yml'
-      - '.github/workflows/external.yml'
+      - '.github/workflows/ci-ios.yml'
+      - '.github/workflows/deploy-ios-internal.yml'
+      - '.github/workflows/deploy-ios-external.yml'
 
   pull_request:
     paths: *ios

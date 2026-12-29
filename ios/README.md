@@ -13,7 +13,7 @@ Record Polar H10 ECG, motion, and heart rate on your iPhone.
 
 Needs iOS 17+, a Polar H10, and [SideStore](https://docs.sidestore.io/docs/installation/install).
 
-1. Download the `iphone-package` artifact from [iOS tests](https://github.com/institute-for-open-physiology/openphys/actions/workflows/ios.yml) and extract the IPA in Files.
+1. Download the `iphone-package` artifact from [iOS tests](https://github.com/institute-for-open-physiology/openphys/actions/workflows/ci-ios.yml) and extract the IPA in Files.
 2. In SideStore, tap **My Apps > +** and choose it.
 3. Open **Training Sensors**, allow Bluetooth, wet the strap pads, and wear the H10. Recording starts automatically.
 
@@ -48,11 +48,11 @@ open TrainingSensors.xcodeproj
 <summary>Publish to TestFlight</summary>
 
 Push a commit to `internal` to share it with internal testers.
-The [Internal Testers workflow](../.github/workflows/internal.yml) tests the apps and uploads a numbered build.
+The [Internal Testers workflow](../.github/workflows/deploy-ios-internal.yml) tests the apps and uploads a numbered build.
 You can also run it manually on a branch.
 
 After testing, fast-forward `external` to the same commit.
-The [External Testers workflow](../.github/workflows/external.yml) submits that build for beta review.
+The [External Testers workflow](../.github/workflows/deploy-ios-external.yml) submits that build for beta review.
 A merge commit needs its own internal build.
 
 The internal group must receive all builds automatically.
@@ -84,7 +84,7 @@ A manual Mac upload needs manual external distribution in App Store Connect.
 <details>
 <summary>Package and test</summary>
 
-The [iOS tests](../.github/workflows/ios.yml) save the iPhone package as a workflow artifact.
+The [iOS tests](../.github/workflows/ci-ios.yml) save the iPhone package as a workflow artifact.
 
 Package from the repository root. Needs a Mac with Xcode, XcodeGen, and uv:
 

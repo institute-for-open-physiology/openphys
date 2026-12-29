@@ -1,4 +1,4 @@
-name: Internal Testers
+name: Deploy iOS to internal testers
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    uses: ./.github/workflows/ios.yml
+    uses: ./.github/workflows/ci-ios.yml
 
   upload:
     name: Upload to TestFlight
@@ -25,8 +25,10 @@ jobs:
       - name: Check out the tested commit
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec ios/project.yml
 
       - name: Install asc
         uses: rudrankriyam/setup-asc@v1.0.2
@@ -41,17 +43,35 @@ jobs:
 
       - name: Number, sign and upload both apps
         working-directory: ios
+        shell: bash
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-        run: bash scripts/upload.sh
+        run: |
+          ASC_PRIVATE_KEY_PATH=$(mktemp)
+          export ASC_PRIVATE_KEY_PATH
+          trap 'rm "$ASC_PRIVATE_KEY_PATH"' EXIT
+          printf '%s' "${ASC_PRIVATE_KEY:?}" > "$ASC_PRIVATE_KEY_PATH"
+          unset ASC_PRIVATE_KEY
+
+          number=$(asc builds next-build-number --app 6822434750 | jq -er .nextBuildNumber)
+          xcodebuild archive -scheme TrainingSensors -archivePath OpenPhys.xcarchive \
+            -destination 'generic/platform=iOS' -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_PRIVATE_KEY_PATH" \
+            -authenticationKeyID "${ASC_KEY_ID:?}" \
+            -authenticationKeyIssuerID "${ASC_ISSUER_ID:?}" \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID:?}" CURRENT_PROJECT_VERSION="$number"
+
+          asc xcode export --archive-path OpenPhys.xcarchive --wait \
+            --xcodebuild-flag=-allowProvisioningUpdates |
+            jq -er 'select(.processing_state == "VALID") | .build_id | select(length > 0)' > build-id
 
       - name: Save the build ID for external testing
         uses: actions/upload-artifact@v4
         with:
           name: testflight-${{ github.sha }}
-          path: ios/dist/build-id
+          path: ios/build-id
           if-no-files-found: error
           retention-days: 90
