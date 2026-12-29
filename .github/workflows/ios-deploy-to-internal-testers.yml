@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    uses: ./.github/workflows/ios-test-and-build.yml
+    uses: ./.github/workflows/ios-ci.yml
 
   upload:
     name: Upload to TestFlight

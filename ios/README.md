@@ -13,7 +13,7 @@ Record Polar H10 ECG, motion, and heart rate on your iPhone.
 
 Needs iOS 17+, a Polar H10, and [SideStore](https://docs.sidestore.io/docs/installation/install).
 
-1. Download the `iphone-package` artifact from [iOS / Test and build](https://github.com/institute-for-open-physiology/openphys/actions/workflows/ios-test-and-build.yml) and extract the IPA in Files.
+1. Download the `iphone-package` artifact from [iOS / Test and build](https://github.com/institute-for-open-physiology/openphys/actions/workflows/ios-ci.yml) and extract the IPA in Files.
 2. In SideStore, tap **My Apps > +** and choose it.
 3. Open **Training Sensors**, allow Bluetooth, wet the strap pads, and wear the H10. Recording starts automatically.
 
@@ -84,7 +84,7 @@ A manual Mac upload needs manual external distribution in App Store Connect.
 <details>
 <summary>Package and test</summary>
 
-The [iOS / Test and build](../.github/workflows/ios-test-and-build.yml) workflow saves the iPhone package as a workflow artifact.
+The [iOS / Test and build](../.github/workflows/ios-ci.yml) workflow saves the iPhone package as a workflow artifact.
 
 Package from the repository root. Needs a Mac with Xcode, XcodeGen, and uv:
 
