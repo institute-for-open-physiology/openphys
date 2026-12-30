@@ -197,6 +197,9 @@ final class AppModel: ObservableObject {
     }
 
     private static func save(_ remotes: [Remote]) {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-demo") { return }
+        #endif
         try? Remote.save(remotes, to: .standard)
     }
 
