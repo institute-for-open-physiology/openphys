@@ -14,8 +14,6 @@ on:
   pull_request:
     paths: *ios
 
-  workflow_call:
-
 permissions:
   contents: read
 
@@ -33,8 +31,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v6
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Generate the Xcode project
+        run: ios/ci_scripts/ci_post_clone.sh
 
       - name: Test sensor logic and packaging
         run: |
@@ -44,13 +42,12 @@ jobs:
 
       - name: Test iPhone screens
         run: |
-          xcodegen generate --spec ios/project.yml
           device=$(xcrun simctl create TrainingSensorsParity com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro com.apple.CoreSimulator.SimRuntime.iOS-26-2)
           trap 'xcrun simctl delete "$device"' EXIT
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl status_bar "$device" override --time 09:41 --batteryState charged --batteryLevel 100
-          xcodebuild -project ios/TrainingSensors.xcodeproj -scheme TrainingSensors \
+          xcodebuild -workspace ios/OpenPhys.xcworkspace -scheme TrainingSensors \
             -destination "platform=iOS Simulator,id=$device" \
             -resultBundlePath ios/dist/Screens.xcresult \
             -only-testing:TrainingSensorsUITests/SnapshotTests \

@@ -3,82 +3,51 @@ name: iOS / Deploy to internal testers
 on:
   push:
     branches: [internal-testers]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    uses: ./.github/workflows/ios-ci.yml
-
-  upload:
-    name: Upload to TestFlight
-    needs: test
-    runs-on: macos-15
-    timeout-minutes: 45
+  deploy:
+    runs-on: ubuntu-latest
     concurrency: ios-testflight
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 80
 
     steps:
-      - name: Check out the tested commit
+      - name: Check out the code
         uses: actions/checkout@v4
 
-      - name: Generate the Xcode project
+      - name: Check shared screens and packaging
         run: |
-          brew install xcodegen
-          xcodegen generate --spec ios/project.yml
+          python3 scripts/mobile_contract.py --check
+          python3 -m unittest discover -s ios/scripts -p 'test_*.py'
 
       - name: Install asc
         uses: rudrankriyam/setup-asc@v1.0.2
         with:
           version: '7.23.1'
 
-      - name: Import the signing certificate
-        uses: apple-actions/import-codesign-certs@v7.2.0
-        with:
-          p12-file-base64: ${{ secrets.APPLE_SIGNING_P12_BASE64 }}
-          p12-password: ${{ secrets.APPLE_SIGNING_PASSWORD }}
-
-      - name: Number, sign and upload both apps
-        working-directory: ios
+      - name: Test and distribute with Xcode Cloud
         shell: bash
         env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: |
-          ASC_PRIVATE_KEY_PATH=$(mktemp)
-          export ASC_PRIVATE_KEY_PATH
-          trap 'rm "$ASC_PRIVATE_KEY_PATH"' EXIT
-          printf '%s' "${ASC_PRIVATE_KEY:?}" > "$ASC_PRIVATE_KEY_PATH"
-          unset ASC_PRIVATE_KEY
+          run=$(asc xcode-cloud run --app 6822434750 --workflow Deploy \
+            --branch "$GITHUB_REF_NAME" --wait --timeout 1h |
+            jq -er --arg sha "$GITHUB_SHA" 'select(.sourceCommit.commitSha == $sha) | .buildRunId')
 
-          signing=(-allowProvisioningUpdates
-            -authenticationKeyPath "$ASC_PRIVATE_KEY_PATH"
-            -authenticationKeyID "${ASC_KEY_ID:?}"
-            -authenticationKeyIssuerID "${ASC_ISSUER_ID:?}")
+          build=$(asc xcode-cloud build-runs builds --run-id "$run" |
+            jq -er '.data | select(length == 1) | .[0].id | select(length > 0)')
 
-          app=6822434750
-          number=$(asc builds next-build-number --app "$app" | jq -er .nextBuildNumber)
-          xcodebuild archive -scheme TrainingSensors -archivePath OpenPhys.xcarchive \
-            -destination 'generic/platform=iOS' "${signing[@]}" \
-            DEVELOPMENT_TEAM="${APPLE_TEAM_ID:?}" CURRENT_PROJECT_VERSION="$number"
-
-          asc xcode export-options generate --archive-path OpenPhys.xcarchive \
-            --destination upload --output-path ExportOptions.plist
-          xcodebuild -exportArchive -archivePath OpenPhys.xcarchive \
-            -exportPath export -exportOptionsPlist ExportOptions.plist "${signing[@]}"
-
-          asc builds wait --app "$app" --build-number "$number" --platform IOS \
-            --fail-on-invalid --timeout 15m | jq -er '.buildId | select(length > 0)' > build-id
+          asc builds wait --build-id "$build" --fail-on-invalid --timeout 15m
+          echo "$build" > build-id
 
       - name: Save the build ID for external testing
         uses: actions/upload-artifact@v4
         with:
           name: testflight-${{ github.sha }}
-          path: ios/build-id
+          path: build-id
           if-no-files-found: error
           retention-days: 90
