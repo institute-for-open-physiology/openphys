@@ -1,0 +1,3 @@
+Connect your Polar H10 and check that your heart rate updates on screen.
+
+Open History and check that you can see your recent readings. Close and reopen OpenPhys, then check that those readings are still there.

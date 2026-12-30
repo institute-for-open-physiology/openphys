@@ -33,6 +33,13 @@ entry, commit message and pull request, e.g. "PPI (pulse-to-pulse interval)", "P
 (photoplethysmography)". This includes common ones (ECG, BLE, WAL, PMD, USB). Code identifiers,
 file names and quoted log output stay as they are.
 
+## TestFlight
+
+Before pushing to `internal-testers`, review the iOS changes since the last external TestFlight release.
+Write `ios/TestFlight/WhatToTest.en-US.txt` for the build you are sending.
+Aim for 30 to 80 words. Explain what changed, what to try and what to expect in plain English.
+Focus on changes that need feedback. If nothing visible changed, describe one relevant check.
+
 ## Live tests
 
 Agents may briefly stop or take over a collector (H10, seca, PM5, BP5S) for a short live test
