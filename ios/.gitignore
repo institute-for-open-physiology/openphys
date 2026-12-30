@@ -4,3 +4,4 @@ TrainingSensorsWatch/Info.plist
 H10Kit/.build/
 DerivedData/
 dist/
+*.xcworkspace/xcuserdata/

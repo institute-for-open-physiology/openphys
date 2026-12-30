@@ -1,0 +1,53 @@
+name: iOS / Deploy to internal testers
+
+on:
+  push:
+    branches: [internal-testers]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency: ios-testflight
+    timeout-minutes: 80
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Check shared screens and packaging
+        run: |
+          python3 scripts/mobile_contract.py --check
+          python3 -m unittest discover -s ios/scripts -p 'test_*.py'
+
+      - name: Install asc
+        uses: rudrankriyam/setup-asc@v1.0.2
+        with:
+          version: '7.23.1'
+
+      - name: Test and distribute with Xcode Cloud
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          run=$(asc xcode-cloud run --app 6822434750 --workflow Deploy \
+            --branch "$GITHUB_REF_NAME" --wait --timeout 1h |
+            jq -er --arg sha "$GITHUB_SHA" 'select(.sourceCommit.commitSha == $sha) | .buildRunId')
+
+          build=$(asc xcode-cloud build-runs builds --run-id "$run" |
+            jq -er '.data | select(length == 1) | .[0].id | select(length > 0)')
+
+          asc builds wait --build-id "$build" --fail-on-invalid --timeout 15m
+          echo "$build" > build-id
+
+      - name: Save the build ID for external testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-${{ github.sha }}
+          path: build-id
+          if-no-files-found: error
+          retention-days: 90

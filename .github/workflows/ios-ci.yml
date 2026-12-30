@@ -1,0 +1,77 @@
+name: iOS / Test and build
+
+on:
+  push:
+    branches: [main]
+    paths: &ios
+      - 'ios/**'
+      - '!ios/**/*.md'
+      - '!ios/images/**'
+      - 'shared/**'
+      - 'scripts/mobile_contract.py'
+      - '.github/workflows/ios-*.yml'
+
+  pull_request:
+    paths: *ios
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Generate the Xcode project
+        run: ios/ci_scripts/ci_post_clone.sh
+
+      - name: Test sensor logic and packaging
+        run: |
+          uv run --no-project python scripts/mobile_contract.py --check
+          swift test --package-path ios/H10Kit
+          uv run --no-project python -m unittest discover -s ios/scripts -p 'test_*.py'
+
+      - name: Test iPhone screens
+        run: |
+          device=$(xcrun simctl create TrainingSensorsParity com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro com.apple.CoreSimulator.SimRuntime.iOS-26-2)
+          trap 'xcrun simctl delete "$device"' EXIT
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl status_bar "$device" override --time 09:41 --batteryState charged --batteryLevel 100
+          xcodebuild -workspace ios/OpenPhys.xcworkspace -scheme TrainingSensors \
+            -destination "platform=iOS Simulator,id=$device" \
+            -resultBundlePath ios/dist/Screens.xcresult \
+            -only-testing:TrainingSensorsUITests/SnapshotTests \
+            -only-testing:TrainingSensorsUITests/NavigationTests/testBluetoothOffExplainsHowToRestoreRecording \
+            -only-testing:TrainingSensorsUITests/NavigationTests/testBluetoothDeniedOffersAppSettings \
+            CODE_SIGNING_ALLOWED=NO test
+
+      - name: Save screen results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-screen-review
+          path: ios/dist/Screens.xcresult
+          retention-days: 14
+
+      - name: Build both apps and package the iPhone app
+        run: uv run --no-project ios/scripts/package.py
+
+      - name: Save the iPhone package
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-package
+          path: |
+            ios/dist/*.ipa
+            ios/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
