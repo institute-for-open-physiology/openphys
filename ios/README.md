@@ -18,7 +18,7 @@ The optional Apple Watch app mirrors your iPhone readings and requires watchOS 1
 
 ## Deploy
 
-1. Push to [`internal-testers`](../.github/workflows/ios-deploy-to-internal-testers.yml). GitHub runs the tests and uploads a numbered build to TestFlight.
+1. Push to [`internal-testers`](../.github/workflows/ios-deploy-to-internal-testers.yml). Xcode Cloud tests the app and sends a numbered build to TestFlight.
 2. Test the build on your phone.
 3. Fast-forward [`external-testers`](../.github/workflows/ios-deploy-to-external-testers.yml) to the **same commit** to submit that build for beta review.
 
