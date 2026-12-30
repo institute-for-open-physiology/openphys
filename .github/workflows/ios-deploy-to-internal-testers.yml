@@ -17,6 +17,9 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@v4
 
+      - name: Check that TestFlight notes contain text
+        run: grep -q '[^[:space:]]' ios/TestFlight/WhatToTest.en-US.txt
+
       - name: Check shared screens and packaging
         run: |
           python3 scripts/mobile_contract.py --check
